@@ -1,0 +1,8 @@
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.34,<1.0
+pydantic-settings>=2.7,<3.0
+earthengine-api>=1.5,<2.0
+shapely>=2.0,<3.0
+httpx2>=2.0,<3.0
+reportlab>=4.2,<5.0
+pytest>=8.0,<10.0

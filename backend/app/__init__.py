@@ -1,0 +1,1 @@
+"""TerraWatch AI backend application."""
