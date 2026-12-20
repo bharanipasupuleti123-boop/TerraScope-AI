@@ -1,22 +1,22 @@
-# TerraWatch AI
+# TerraScope AI
 
-TerraWatch AI is an environmental monitoring application for the Doomsnight 2026 Tier 2 satellite-monitoring challenge. The backend provides Earth Engine status, Sentinel-2 acquisition and environmental indices, Dynamic World land-cover summaries, and an evidence-backed change-detection response.
+TerraScope AI is an environmental monitoring application. The backend provides Earth Engine status, Sentinel-2 acquisition and environmental indices, Dynamic World land-cover summaries, and an evidence-backed change-detection response.
 
-## Competition overview
+## Overview
 
 The React workspace lets an analyst draw a study area, compare two observation periods, inspect satellite-derived indices and Dynamic World land-cover predictions, review change evidence, and download a report. Live results come from Earth Engine. The Overview also offers an explicit **Load sample data** mode with synthetic UI test inputs; a persistent warning labels it, it never calls the analysis API or enters the saved-results store, and PDF generation is disabled for it. Sample values are not environmental measurements or evidence.
 
 To run a real analysis, open **Satellite explorer**, draw an AOI on the map or open **Enter coordinates or paste GeoJSON** and provide your own polygon, then choose baseline/comparison dates and modules. This accepts newline-separated `longitude, latitude` pairs, a GeoJSON Polygon/Feature, or a single-feature GeoJSON FeatureCollection. A real request requires the backend to be running and Earth Engine to be configured and authenticated; the status is shown in the header and analysis form. Sample mode only demonstrates the UI and never substitutes for live observations.
 
-![TerraWatch AI overview empty state](docs/screenshots/workspace-empty-state.png)
+![TerraScope AI overview empty state](docs/screenshots/workspace-empty-state.png)
 
 *Workspace screenshot with no analysis loaded. It is an interface capture, not satellite evidence.*
 
-![TerraWatch AI satellite explorer](docs/screenshots/satellite-explorer-empty-state.png)
+![TerraScope AI satellite explorer](docs/screenshots/satellite-explorer-empty-state.png)
 
 *Explorer screenshot showing the AOI drawing interface. No satellite analysis is loaded.*
 
-See the [application architecture](docs/architecture.md) and [competition demonstration guide](docs/competition-demo.md) for the system flow, live-data workflow, and saved-analysis replay limitations.
+See the [application architecture](docs/architecture.md) for the system flow, live-data workflow, and saved-analysis replay limitations.
 
 ## Requirements
 
@@ -57,28 +57,28 @@ The status check initializes the official Earth Engine Python API on first use a
 
 ## Run the application locally
 
-Complete the [configuration](#configuration) and [Earth Engine authentication](#authenticate-earth-engine-locally) steps first if you want to run live satellite analyses. Keep the backend and frontend running in two separate PowerShell terminals.
+Create the local environment file once from the project root if it does not already exist:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+The default settings use SQLite and local file storage. Backend startup, health checks, and the sample workspace do not require AWS or Earth Engine credentials. To run live satellite analyses, complete the [configuration](#configuration) and [Earth Engine authentication](#authenticate-earth-engine-locally) steps first.
+
+Keep the backend and frontend running in two separate PowerShell terminals.
 
 ### Terminal 1: backend
 
-From the project root, create the virtual environment once, activate it, install the backend packages, and start FastAPI:
+From the project root, create the virtual environment once, install the backend packages, and start FastAPI:
 
 ```powershell
 cd backend
 if (-not (Test-Path .venv)) { py -3.12 -m venv .venv }
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-Activation applies only to this terminal. If PowerShell does not allow the activation script, do not change the machine's execution policy; run the virtual environment's interpreter directly from the `backend` directory instead:
-
-```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The backend loads `.env` from the project root, even though the commands above run from `backend`. Check `http://127.0.0.1:8000/api/v1/health` for service health and `http://127.0.0.1:8000/api/v1/earth-engine/status` for live Earth Engine readiness.
+The backend loads `.env` from the project root, even though these commands run from `backend`. Check `http://127.0.0.1:8000/api/v1/health` for service health, `http://127.0.0.1:8000/api/v1/earth-engine/status` for Earth Engine readiness, and `http://127.0.0.1:8000/docs` for the API documentation.
 
 ### Terminal 2: frontend
 
@@ -212,7 +212,7 @@ Example request:
 
 Module selection is honored: `indices`, `land_cover`, and `change_detection` computations run only when requested. Change detection internally uses Dynamic World data, but its standalone land-cover distribution is `null` unless `land_cover` was also selected. Results for unrequested modules are `null`, not zero or evidence of no change. Index thresholds, Dynamic World quality filters, and change-detection screening parameters can be supplied using the correspondingly named request fields.
 
-Request validation checks coordinate ranges, polygon topology and closure, ordered non-overlapping date periods, a non-empty unique module selection, and AOI size. The AOI limit defaults to 10,000 km² and can be set with `MAX_AOI_AREA_SQUARE_KM`; input-area screening uses a spherical surface-area approximation. Measured affected areas in analysis results continue to use Earth Engine `pixelArea` on the equal-area grid. Earth Engine work occurs during the `POST`, never at application startup. Results are saved in SQLite at `backend/data/analyses.sqlite3` by default; `ANALYSIS_DATABASE_PATH` can override the database path.
+Request validation checks coordinate ranges, polygon topology and closure, ordered non-overlapping date periods, a non-empty unique module selection, and AOI size. The AOI limit defaults to 10,000 km² and can be set with `MAX_AOI_AREA_SQUARE_KM`; input-area screening uses a spherical surface-area approximation. Measured affected areas in analysis results continue to use Earth Engine `pixelArea` on the equal-area grid. Earth Engine work occurs during the `POST`, never at application startup. API write bodies are limited to 1,000,000 bytes; oversized requests return a structured `413` error. The API has no file-upload endpoints. Results are saved in SQLite at `backend/data/analyses.sqlite3` by default; `ANALYSIS_DATABASE_PATH` can override the database path.
 
 The response includes the analysis UUID, selected region and periods, a spherical estimate of the AOI area, source-specific spatial resolutions, satellite quality metadata, NDVI/NDBI/NDMI results, land-cover summaries, change detections, measured areas, map tile references, evidence factors, and limitations. Affected change areas remain Earth Engine `pixelArea` measurements on the equal-area grid. Earth Engine tile URLs are temporary and can expire before a later `GET`. Validation errors return `422`, missing observations return `422`, unavailable Earth Engine access returns `503`, Earth Engine timeouts return `504`, retrieval failures return `502`, and unknown analysis IDs return `404`. The interactive OpenAPI UI is available at `/docs`.
 
@@ -230,53 +230,26 @@ Completed real analyses are persisted in SQLite (`backend/data/analyses.sqlite3`
 
 The separate website sample mode is only for checking populated layouts: its synthetic values are prominently marked, are not persisted, and cannot be used to generate a PDF report. It does not provide offline environmental results.
 
-## Competition demonstration
+## Live analysis checklist
 
-Follow the [competition demonstration guide](docs/competition-demo.md) for an AOI/date workflow, data-quality checks, and a saved-result replay procedure. The example region and periods are candidate inputs only; imagery availability and analysis results must be confirmed at demonstration time. Do not present an analysis as successful unless Earth Engine returns observations and the response reports usable coverage.
+Choose an area of interest and observation periods that match your use case. Confirm Earth Engine availability, imagery coverage, and data-quality warnings before interpreting results. Treat model outputs and change interpretations as supporting evidence, and review the reported limitations alongside each result.
 
-## Run the backend
+## Run tests and checks
 
-In PowerShell, from the project root:
+Run backend tests from the project root:
 
 ```powershell
 cd backend
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The health endpoint is `http://127.0.0.1:8000/api/v1/health`; interactive API documentation is at `http://127.0.0.1:8000/docs`.
-
-Run backend tests from the `backend` directory:
-
-```powershell
-python -m pytest
-```
-
-## Run the frontend
-
-In a second PowerShell terminal, from the project root:
+Run frontend tests, lint, and the TypeScript-checked production build from the project root:
 
 ```powershell
 cd frontend
-npm install
-npm run dev
-```
-
-Open the URL printed by Vite (by default `http://localhost:5173`). The frontend reads the API URL from the root `.env` file. It can start without the backend, but will report the API as unavailable.
-
-Build the frontend with:
-
-```powershell
-npm run build
-```
-
-Run frontend tests with:
-
-```powershell
 npm test
+npm run lint
+npm run build
 ```
 
 ## Current scope
@@ -288,7 +261,34 @@ npm test
 - NDVI, NDBI, and NDMI calculations with masked summaries, map layers, optional caller thresholds, and trend-ready period summaries.
 - Dynamic World baseline/comparison probability summaries, quality-filtered modal-label maps, and cautious vegetation-to-built transition measurements.
 - Integrated NDVI/NDBI and Dynamic World change screening with persistence measures, equal-area transition tables, map layers, and ordinal evidence factors.
-- Validated analysis REST endpoints with selective module execution and SQLite result retrieval.
-- Downloadable evidence-backed PDF reports generated from saved analyses, with data-derived charts and an explicit fallback when temporary map tiles are unavailable.
-#   T e r r a W a t c h - A I  
- 
+- Validated analysis REST endpoints with selective module execution, stable-ID retrieval, and selectable SQLite or DynamoDB persistence with paginated history.
+- Evidence-backed PDF reports generated from saved analyses, JSON exports, and local or private S3 artifact storage with safe download references.
+## AWS integration
+
+AWS integrations are optional. The default configuration uses local report/export files and SQLite and makes no AWS SDK calls. The backend uses `boto3` and its standard credential provider chain; it does not accept or store access keys in application configuration. Local development can continue without AWS credentials. Install backend dependencies with `python -m pip install -r requirements.txt` before selecting an AWS backend.
+
+Configure the backend with these environment variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AWS_REGION` | `ap-south-1` | Region used for S3 and DynamoDB clients. |
+| `AWS_S3_BUCKET` | empty | Existing private bucket for generated PDF reports and JSON analysis exports. |
+| `AWS_DYNAMODB_TABLE` | empty | Existing table for analysis results, failure status, and history metadata. |
+| `STORAGE_BACKEND` | `local` | `local` or `s3`; controls report and export storage. |
+| `ANALYSIS_REPOSITORY` | `sqlite` | `sqlite` or `dynamodb`; controls analysis metadata and history persistence. |
+
+To keep local behavior, leave `STORAGE_BACKEND=local` and `ANALYSIS_REPOSITORY=sqlite`. The application does not initialize boto3 clients in local mode. Selecting `s3` requires `AWS_S3_BUCKET`; selecting `dynamodb` requires `AWS_DYNAMODB_TABLE`. Missing credentials, missing resources, and IAM permission errors return explicit service errors instead of reporting a successful write.
+
+### S3 resources and access
+
+Create the bucket yourself in `AWS_REGION`. Keep S3 Block Public Access enabled and do not add a public bucket policy. The application never sets an object ACL. The workload identity needs only the actions required for its workflow, typically `s3:PutObject` and `s3:GetObject` on the application prefix `analyses/*`; bucket-level listing is not used. Configure bucket default encryption and lifecycle/retention rules to match your data policy.
+
+`GET /api/v1/analyses/{analysis_id}/report.pdf` stores the generated report and still returns the PDF response. `GET /api/v1/analyses/{analysis_id}/export.json` stores and returns the saved analysis JSON. Both responses include object key, storage backend, ETag, and a download reference. `GET /api/v1/analyses/{analysis_id}/artifacts/report/metadata` and `GET /api/v1/analyses/{analysis_id}/artifacts/export/metadata` return object metadata as JSON. In S3 mode the reference is a time-limited presigned GET URL (15 minutes by default); in local mode it is an application download path. The bucket remains private.
+
+### DynamoDB table and history index
+
+Create a DynamoDB table in `AWS_REGION` with string partition key `analysis_id` and no sort key. The stable analysis UUID is the key, so `GET /api/v1/analyses/{analysis_id}` is a direct strongly consistent lookup. Add a global secondary index named `analysis-history-index` with string partition key `history_partition`, string sort key `history_sort_key`, and `ProjectionType=ALL` (or project at least `created_at`, `status`, and `error_code`). The repository writes `history_partition=ANALYSIS` and a UTC timestamp plus analysis ID in `history_sort_key`; `GET /api/v1/analyses/history` queries this index newest first and paginates without a table scan. The table stores the serialized completed response or a failed status and safe error summary. The backend does not create or migrate DynamoDB resources.
+
+### Credentials and IAM roles
+
+For local AWS testing, use an AWS CLI profile or another supported provider-chain source (for example, environment-based credentials or IAM Identity Center). For deployed workloads, attach an IAM role to the compute service. Do not put AWS access keys in `.env`, source control, or frontend configuration. The DynamoDB workload identity needs `dynamodb:DescribeTable`, `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:Query` on the configured table and its history index. Restrict the role to the selected bucket prefix and DynamoDB table/index. Resource names and IAM policies must match the deployed resources; verify them in an AWS test account before enabling cloud modes in production.
