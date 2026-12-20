@@ -81,7 +81,7 @@ def test_status_initializes_and_checks_earth_engine(monkeypatch) -> None:
     set_project(monkeypatch, "test-earth-engine-project")
     reset_initialization(monkeypatch)
     initialize = Mock()
-    get_info = Mock(return_value="TerraWatch AI connected!")
+    get_info = Mock(return_value="TerraScope AI connected!")
     monkeypatch.setattr(earth_engine_service.ee, "Initialize", initialize)
     string = Mock()
     string.getInfo = get_info
@@ -95,7 +95,7 @@ def test_status_initializes_and_checks_earth_engine(monkeypatch) -> None:
     assert response.json()["project_id_configured"] is True
     assert response.json()["reason"] is None
     initialize.assert_called_once_with(project="test-earth-engine-project")
-    ee_string.assert_called_once_with("TerraWatch AI connected!")
+    ee_string.assert_called_once_with("TerraScope AI connected!")
     get_info.assert_called_once_with()
 
 
@@ -103,7 +103,7 @@ def test_status_reuses_initialization_but_checks_availability_each_time(monkeypa
     set_project(monkeypatch, "test-earth-engine-project")
     reset_initialization(monkeypatch)
     initialize = Mock()
-    get_info = Mock(return_value="TerraWatch AI connected!")
+    get_info = Mock(return_value="TerraScope AI connected!")
     monkeypatch.setattr(earth_engine_service.ee, "Initialize", initialize)
     string = Mock()
     string.getInfo = get_info

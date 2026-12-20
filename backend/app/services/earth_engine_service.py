@@ -15,7 +15,7 @@ from app.schemas.earth_engine import EarthEngineStatusResponse
 logger = logging.getLogger(__name__)
 _initialization_lock = RLock()
 _initialized_project_id: str | None = None
-_CONNECTIVITY_TEST = "TerraWatch AI connected!"
+_CONNECTIVITY_TEST = "TerraScope AI connected!"
 _SENSITIVE_ERROR_VALUE = re.compile(
     r"(?i)(access[_-]?token|refresh[_-]?token|client[_-]?secret|authorization|password)"
     r"([\"'=: ]+)([^,\s\"']+)"

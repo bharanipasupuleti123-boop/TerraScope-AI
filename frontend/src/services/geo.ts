@@ -1,4 +1,4 @@
-import type { GeoJSONPolygon } from '../types/analysis'
+import type { GeoJSONPolygon, Position } from '../types/analysis'
 
 const EARTH_MEAN_RADIUS_METRES = 6_371_008.8
 
@@ -6,7 +6,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function ringAreaSquareMetres(ring: number[][]): number {
+function ringAreaSquareMetres(ring: Position[]): number {
   const radians = ring.map(([longitude, latitude]) => [
     (longitude * Math.PI) / 180,
     (latitude * Math.PI) / 180,
@@ -55,7 +55,7 @@ function polygonFromGeoJson(value: unknown): unknown[][][] | null {
   return geometry.coordinates as unknown[][][]
 }
 
-function validateAndCloseRing(coordinates: unknown[]): number[][] {
+function validateAndCloseRing(coordinates: unknown[]): Position[] {
   const ring = coordinates.map((point) => {
     if (
       !Array.isArray(point) ||
@@ -71,7 +71,7 @@ function validateAndCloseRing(coordinates: unknown[]): number[][] {
     ) {
       throw new Error('Coordinates must be valid longitude, latitude pairs within the Earth’s bounds.')
     }
-    return [point[0], point[1]]
+    return [point[0], point[1]] as Position
   })
 
   if (ring.length === 0) {
@@ -94,11 +94,127 @@ function validateAndCloseRing(coordinates: unknown[]): number[][] {
   return ring
 }
 
+function crossProduct(a: Position, b: Position, c: Position): number {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+function isOnSegment(a: Position, b: Position, point: Position): boolean {
+  return (
+    Math.abs(crossProduct(a, b, point)) < 1e-12 &&
+    point[0] >= Math.min(a[0], b[0]) - 1e-12 &&
+    point[0] <= Math.max(a[0], b[0]) + 1e-12 &&
+    point[1] >= Math.min(a[1], b[1]) - 1e-12 &&
+    point[1] <= Math.max(a[1], b[1]) + 1e-12
+  )
+}
+
+function segmentsIntersect(
+  firstStart: Position,
+  firstEnd: Position,
+  secondStart: Position,
+  secondEnd: Position,
+): boolean {
+  const firstSide = crossProduct(firstStart, firstEnd, secondStart)
+  const secondSide = crossProduct(firstStart, firstEnd, secondEnd)
+  const thirdSide = crossProduct(secondStart, secondEnd, firstStart)
+  const fourthSide = crossProduct(secondStart, secondEnd, firstEnd)
+
+  if (
+    ((firstSide > 0 && secondSide < 0) || (firstSide < 0 && secondSide > 0)) &&
+    ((thirdSide > 0 && fourthSide < 0) || (thirdSide < 0 && fourthSide > 0))
+  ) {
+    return true
+  }
+  return (
+    (Math.abs(firstSide) < 1e-12 && isOnSegment(firstStart, firstEnd, secondStart)) ||
+    (Math.abs(secondSide) < 1e-12 && isOnSegment(firstStart, firstEnd, secondEnd)) ||
+    (Math.abs(thirdSide) < 1e-12 && isOnSegment(secondStart, secondEnd, firstStart)) ||
+    (Math.abs(fourthSide) < 1e-12 && isOnSegment(secondStart, secondEnd, firstEnd))
+  )
+}
+
+function ringHasSelfIntersection(ring: Position[]): boolean {
+  const segmentCount = ring.length - 1
+  for (let first = 0; first < segmentCount; first += 1) {
+    for (let second = first + 1; second < segmentCount; second += 1) {
+      if (second === first + 1 || (first === 0 && second === segmentCount - 1)) {
+        continue
+      }
+      if (
+        segmentsIntersect(
+          ring[first],
+          ring[first + 1],
+          ring[second],
+          ring[second + 1],
+        )
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function ringsIntersect(first: Position[], second: Position[]): boolean {
+  for (let firstIndex = 0; firstIndex < first.length - 1; firstIndex += 1) {
+    for (let secondIndex = 0; secondIndex < second.length - 1; secondIndex += 1) {
+      if (
+        segmentsIntersect(
+          first[firstIndex],
+          first[firstIndex + 1],
+          second[secondIndex],
+          second[secondIndex + 1],
+        )
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function pointIsInsideRing(point: Position, ring: Position[]): boolean {
+  let inside = false
+  for (let index = 0, previous = ring.length - 2; index < ring.length - 1; previous = index, index += 1) {
+    const currentPoint = ring[index]
+    const previousPoint = ring[previous]
+    if (isOnSegment(previousPoint, currentPoint, point)) return false
+    const intersects =
+      currentPoint[1] > point[1] !== previousPoint[1] > point[1] &&
+      point[0] <
+        ((previousPoint[0] - currentPoint[0]) * (point[1] - currentPoint[1])) /
+          (previousPoint[1] - currentPoint[1]) +
+          currentPoint[0]
+    if (intersects) inside = !inside
+  }
+  return inside
+}
+
 function validateAndClosePolygon(rings: unknown[][][]): GeoJSONPolygon {
   if (rings.length === 0) {
     throw new Error('The GeoJSON Polygon does not contain a boundary ring.')
   }
   const coordinates = rings.map(validateAndCloseRing)
+  if (coordinates.some(ringHasSelfIntersection)) {
+    throw new Error('The polygon boundary must not cross or touch itself.')
+  }
+  const [shell, ...holes] = coordinates
+  for (let index = 0; index < holes.length; index += 1) {
+    const hole = holes[index]
+    if (!pointIsInsideRing(hole[0], shell) || ringsIntersect(shell, hole)) {
+      throw new Error('Each interior ring must be fully inside the outer boundary.')
+    }
+    for (let otherIndex = 0; otherIndex < index; otherIndex += 1) {
+      const other = holes[otherIndex]
+      if (
+        ringsIntersect(other, hole) ||
+        pointIsInsideRing(hole[0], other) ||
+        pointIsInsideRing(other[0], hole)
+      ) {
+        throw new Error('Interior rings must not overlap or contain one another.')
+      }
+    }
+  }
   const polygon: GeoJSONPolygon = { type: 'Polygon', coordinates }
   if (!estimatePolygonAreaSquareKilometres(polygon)) {
     throw new Error('The polygon must enclose a non-zero area.')

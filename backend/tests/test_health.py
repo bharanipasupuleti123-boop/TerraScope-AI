@@ -1,6 +1,9 @@
 from fastapi.testclient import TestClient
 
+from app.api.routes import config, health
+from app.core.config import Settings
 from app.main import _frontend_origins, app
+from app.services import analysis_store
 
 client = TestClient(app)
 
@@ -9,7 +12,42 @@ def test_health_endpoint_returns_service_status() -> None:
     response = client.get("/api/v1/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "TerraWatch AI API"}
+    assert response.json() == {
+        "status": "ok",
+        "service": "TerraScope AI API",
+        "analysis_store": "available",
+    }
+
+
+def test_health_reports_storage_unavailable_without_exposing_path(
+    monkeypatch, tmp_path
+) -> None:
+    blocked_parent = tmp_path / "file-not-directory"
+    blocked_parent.write_text("occupied", encoding="utf-8")
+    monkeypatch.setattr(
+        analysis_store,
+        "get_settings",
+        lambda: Settings(analysis_database_path=blocked_parent / "analyses.sqlite3"),
+    )
+
+    response = client.get("/api/v1/health")
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "storage_unavailable"
+    assert "file-not-directory" not in response.text
+
+
+def test_public_config_returns_configured_aoi_limit(monkeypatch) -> None:
+    monkeypatch.setattr(
+        config,
+        "get_settings",
+        lambda: Settings(max_aoi_area_square_km=275),
+    )
+
+    response = client.get("/api/v1/config")
+
+    assert response.status_code == 200
+    assert response.json() == {"max_aoi_area_square_km": 275}
 
 
 def test_cors_allows_configured_frontend_origin() -> None:

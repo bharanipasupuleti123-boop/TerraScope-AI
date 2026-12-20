@@ -43,7 +43,8 @@ def test_satellite_route_reports_missing_observations_as_unprocessable(
     response = client.post("/api/v1/satellite/sentinel-2/retrieve", json=VALID_REQUEST)
 
     assert response.status_code == 422
-    assert response.json()["detail"] == "No Sentinel-2 observations intersect the AOI."
+    assert response.json()["error"]["code"] == "insufficient_observations"
+    assert response.json()["error"]["message"] == "No Sentinel-2 observations intersect the AOI."
     retrieve.assert_called_once()
 
 

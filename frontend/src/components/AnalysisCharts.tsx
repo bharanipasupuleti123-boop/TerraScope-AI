@@ -88,6 +88,78 @@ function EmptyChart({ message }: { message: string }) {
   return <div className="chart-empty">{message}</div>
 }
 
+export function NDVIComparisonChart({
+  index,
+  isSample,
+}: {
+  index: EnvironmentalIndexResult | null
+  isSample: boolean
+}) {
+  if (!index) {
+    return (
+      <article className="card">
+        <p className="eyebrow">{isSample ? 'SYNTHETIC SAMPLE DATA' : 'NDVI'}</p>
+        <h3>Vegetation index comparison</h3>
+        <EmptyChart message="No NDVI result was returned for this analysis." />
+      </article>
+    )
+  }
+
+  const baselineMean = index.baseline.statistics.mean
+  const comparisonMean = index.comparison.statistics.mean
+  if (baselineMean === null && comparisonMean === null) {
+    return (
+      <article className="card">
+        <p className="eyebrow">{isSample ? 'SYNTHETIC SAMPLE DATA' : 'NDVI'}</p>
+        <h3>Vegetation index comparison</h3>
+        <EmptyChart message="No valid NDVI pixels were available in either period." />
+      </article>
+    )
+  }
+
+  return (
+    <MetricChartCard
+      eyebrow={isSample ? 'SYNTHETIC SAMPLE DATA' : 'SENTINEL-2 PERIOD MEANS'}
+      note={`${index.formula} · Unitless index · Period means only; no pixel distribution is returned.`}
+      title="Mean NDVI by period"
+    >
+      <div className="chart-frame">
+        <Line
+          data={{
+            labels: [
+              `Baseline · ${index.baseline.window_midpoint_date}`,
+              `Comparison · ${index.comparison.window_midpoint_date}`,
+            ],
+            datasets: [
+              {
+                label: 'Mean NDVI',
+                data: [baselineMean, comparisonMean],
+                borderColor: '#174B35',
+                backgroundColor: 'rgba(23, 75, 53, 0.1)',
+                pointBackgroundColor: ['#52765A', '#D3A34D'],
+                pointRadius: 5,
+                tension: 0,
+                spanGaps: false,
+              },
+            ],
+          }}
+          options={{
+            ...lineOptions,
+            scales: {
+              ...lineOptions.scales,
+              y: {
+                ...lineOptions.scales?.y,
+                min: -1,
+                max: 1,
+              },
+            },
+          }}
+        />
+      </div>
+    </MetricChartCard>
+  )
+}
+
 function IndexChart({
   title,
   index,
@@ -173,7 +245,13 @@ export function LandCoverChart({
       <article className="card">
         <p className="eyebrow">{isSample ? 'SYNTHETIC SAMPLE DATA' : 'DYNAMIC WORLD'}</p>
         <h3>Land-cover distribution</h3>
-        <EmptyChart message="Run a land-cover analysis with valid observations to compare class probabilities." />
+        <EmptyChart
+          message={
+            distribution && !distribution.available
+              ? 'Dynamic World did not return valid observations for both selected periods.'
+              : 'No land-cover period summaries were returned for this analysis.'
+          }
+        />
       </article>
     )
   }

@@ -5,6 +5,7 @@ import {
   fetchAnalysis,
   fetchAnalysisReport,
   fetchEarthEngineStatus,
+  fetchPublicConfig,
   fetchHealth,
 } from './api'
 import type { AnalysisRequest } from '../types/analysis'
@@ -18,7 +19,11 @@ describe('fetchHealth', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ status: 'ok', service: 'TerraWatch AI API' }), {
+        new Response(JSON.stringify({
+          status: 'ok',
+          service: 'TerraScope AI API',
+          analysis_store: 'available',
+        }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -27,11 +32,35 @@ describe('fetchHealth', () => {
 
     await expect(fetchHealth()).resolves.toEqual({
       status: 'ok',
-      service: 'TerraWatch AI API',
+      service: 'TerraScope AI API',
+      analysis_store: 'available',
     })
   })
 
   describe('analysis API', () => {
+    const analysisResponse = (analysisId = 'analysis-123') => ({
+      analysis_id: analysisId,
+      created_at: '2024-01-01T00:00:00Z',
+      selected_region: {
+        type: 'Polygon' as const,
+        coordinates: [[[-122.5, 37.7], [-122.4, 37.7], [-122.4, 37.8], [-122.5, 37.7]]],
+      },
+      baseline_period: { start_date: '2022-01-01', end_date: '2022-03-31' },
+      comparison_period: { start_date: '2023-01-01', end_date: '2023-03-31' },
+      requested_analysis_modules: ['indices'],
+      satellite_sources: ['COPERNICUS/S2_SR_HARMONIZED'],
+      selected_region_area_square_kilometres: 50,
+      spatial_resolution: {},
+      data_quality: {
+        sentinel2_baseline: {},
+        sentinel2_comparison: {},
+        warnings: [],
+      },
+      affected_area: {},
+      map_layers: [],
+      important_limitations: [],
+    })
+
     const analysisRequest: AnalysisRequest = {
       area_of_interest: {
         type: 'Polygon',
@@ -45,7 +74,7 @@ describe('fetchHealth', () => {
     }
 
     it('posts the selected region, periods and modules', async () => {
-      const result = { analysis_id: 'analysis-123' }
+      const result = analysisResponse()
       const fetchMock = vi.fn().mockResolvedValue(
         new Response(JSON.stringify(result), {
           status: 201,
@@ -66,7 +95,7 @@ describe('fetchHealth', () => {
     })
 
     it('loads a saved analysis and exposes backend validation details', async () => {
-      const savedResult = { analysis_id: 'analysis-123' }
+      const savedResult = analysisResponse()
       vi.stubGlobal(
         'fetch',
         vi.fn()
@@ -77,7 +106,13 @@ describe('fetchHealth', () => {
             }),
           )
           .mockResolvedValueOnce(
-            new Response(JSON.stringify({ detail: 'No valid imagery.' }), {
+            new Response(JSON.stringify({
+              error: {
+                code: 'insufficient_observations',
+                message: 'No valid imagery.',
+                analysis_id: 'failed-analysis-123',
+              },
+            }), {
               status: 422,
               headers: { 'Content-Type': 'application/json' },
             }),
@@ -85,7 +120,39 @@ describe('fetchHealth', () => {
       )
 
       await expect(fetchAnalysis('analysis-123')).resolves.toEqual(savedResult)
-      await expect(createAnalysis(analysisRequest)).rejects.toThrow('No valid imagery.')
+      await expect(createAnalysis(analysisRequest)).rejects.toThrow(
+        'No valid imagery. Analysis ID: failed-analysis-123.',
+      )
+    })
+
+    it('surfaces Pydantic validation messages and rejects incomplete results', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn()
+          .mockResolvedValueOnce(
+            new Response(
+              JSON.stringify({
+                error: {
+                  code: 'invalid_request',
+                  message: 'Request validation failed.',
+                  details: [{ field: 'area_of_interest', message: 'Polygon is invalid.' }],
+                },
+              }),
+              { status: 422, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify({ analysis_id: 'missing-fields' }), {
+              status: 201,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          ),
+      )
+
+      await expect(createAnalysis(analysisRequest)).rejects.toThrow('Polygon is invalid.')
+      await expect(createAnalysis(analysisRequest)).rejects.toThrow(
+        'incomplete analysis result',
+      )
     })
 
     it('downloads the PDF report for the requested saved analysis', async () => {
@@ -111,7 +178,9 @@ describe('fetchHealth', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn().mockResolvedValue(
-          new Response(JSON.stringify({ detail: 'Analysis was not found.' }), {
+          new Response(JSON.stringify({
+            error: { code: 'analysis_not_found', message: 'Analysis was not found.' },
+          }), {
             status: 404,
             headers: { 'Content-Type': 'application/json' },
           }),
@@ -148,5 +217,21 @@ describe('fetchHealth', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })))
 
     await expect(fetchHealth()).rejects.toThrow('Backend health request failed (503).')
+  })
+
+  it('returns the configured AOI limit from the public configuration endpoint', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ max_aoi_area_square_km: 275 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    )
+
+    await expect(fetchPublicConfig()).resolves.toEqual({
+      max_aoi_area_square_km: 275,
+    })
   })
 })

@@ -1,90 +1,72 @@
-import logging
-import sqlite3
-from contextlib import closing
+"""Configuration-based facade for local and AWS analysis repositories."""
+
 from uuid import UUID
 
 from app.core.config import get_settings
 from app.schemas.analyses import AnalysisResponse
+from app.services.analysis_repository import (
+    AnalysisRepository,
+    AnalysisHistoryPage,
+    AnalysisPersistenceError,
+    FailedAnalysis,
+)
+from app.services.sqlite_analysis_repository import SQLiteAnalysisRepository
 
-logger = logging.getLogger(__name__)
 
-
-class AnalysisPersistenceError(Exception):
-    """Raised when an analysis cannot be stored or read from SQLite."""
-
-
-def _connect() -> sqlite3.Connection:
-    database_path = get_settings().analysis_database_path
-    connection: sqlite3.Connection | None = None
-    try:
-        database_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(database_path, timeout=10)
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS analyses (
-                analysis_id TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL,
-                response_json TEXT NOT NULL
+def get_analysis_repository() -> AnalysisRepository:
+    settings = get_settings()
+    if settings.analysis_repository == "sqlite":
+        return SQLiteAnalysisRepository(settings.analysis_database_path)
+    if settings.analysis_repository == "dynamodb":
+        table_name = settings.aws_dynamodb_table.strip()
+        if not table_name:
+            raise AnalysisPersistenceError(
+                "ANALYSIS_REPOSITORY=dynamodb requires AWS_DYNAMODB_TABLE to name "
+                "an existing table."
             )
-            """
+        from app.services.dynamodb_analysis_repository import (
+            DynamoDBAnalysisRepository,
         )
-        return connection
-    except (OSError, sqlite3.Error) as error:
-        if connection is not None:
-            connection.close()
-        logger.error("Analysis database could not be opened (%s).", type(error).__name__)
-        raise AnalysisPersistenceError(
-            "The analysis store is unavailable. Check backend storage configuration."
-        ) from error
+
+        return DynamoDBAnalysisRepository(
+            table_name=table_name,
+            region=settings.aws_region,
+        )
+    raise AnalysisPersistenceError("ANALYSIS_REPOSITORY is not supported.")
+
+
+def check_analysis_store() -> None:
+    get_analysis_repository().check_available()
 
 
 def save_analysis(analysis: AnalysisResponse) -> None:
-    try:
-        with closing(_connect()) as connection:
-            with connection:
-                connection.execute(
-                    """
-                    INSERT INTO analyses (analysis_id, created_at, response_json)
-                    VALUES (?, ?, ?)
-                    """,
-                    (
-                        str(analysis.analysis_id),
-                        analysis.created_at.isoformat(),
-                        analysis.model_dump_json(),
-                    ),
-                )
-    except AnalysisPersistenceError:
-        raise
-    except sqlite3.Error as error:
-        logger.error("Analysis could not be persisted (%s).", type(error).__name__)
-        raise AnalysisPersistenceError(
-            "The completed analysis could not be saved."
-        ) from error
+    get_analysis_repository().save_analysis(analysis)
 
 
 def get_analysis(analysis_id: UUID) -> AnalysisResponse | None:
-    try:
-        with closing(_connect()) as connection:
-            with connection:
-                row = connection.execute(
-                    "SELECT response_json FROM analyses WHERE analysis_id = ?",
-                    (str(analysis_id),),
-                ).fetchone()
-    except AnalysisPersistenceError:
-        raise
-    except sqlite3.Error as error:
-        logger.error("Analysis could not be loaded (%s).", type(error).__name__)
-        raise AnalysisPersistenceError(
-            "The analysis store is unavailable. Check backend storage configuration."
-        ) from error
+    return get_analysis_repository().get_analysis(analysis_id)
 
-    if row is None:
-        return None
 
-    try:
-        return AnalysisResponse.model_validate_json(row[0])
-    except (TypeError, ValueError) as error:
-        logger.error("Persisted analysis record is invalid (%s).", type(error).__name__)
-        raise AnalysisPersistenceError(
-            "A stored analysis record is invalid and cannot be returned."
-        ) from error
+def save_failed_analysis(
+    analysis_id: UUID,
+    *,
+    error_code: str,
+    error_message: str,
+) -> None:
+    get_analysis_repository().save_failed_analysis(
+        analysis_id,
+        error_code=error_code,
+        error_message=error_message,
+    )
+
+
+def get_failed_analysis(analysis_id: UUID) -> FailedAnalysis | None:
+    return get_analysis_repository().get_failed_analysis(analysis_id)
+
+
+def list_analysis_history(
+    *,
+    limit: int,
+    cursor: str | None = None,
+) -> AnalysisHistoryPage:
+    return get_analysis_repository().list_history(limit=limit, cursor=cursor)

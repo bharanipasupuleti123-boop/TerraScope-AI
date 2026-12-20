@@ -591,4 +591,5 @@ def test_transition_route_maps_earth_engine_computation_failures_to_502(
     )
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "Dynamic World transition analysis failed."
+    assert response.json()["error"]["code"] == "transition_analysis_failed"
+    assert response.json()["error"]["message"] == "Dynamic World transition analysis failed."

@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 import pytest
 from pydantic import ValidationError
 
@@ -84,6 +86,21 @@ def test_analysis_request_rejects_reversed_or_overlapping_periods(
             {
                 "area_of_interest": VALID_REQUEST["area_of_interest"],
                 **dates,
+            }
+        )
+
+
+def test_analysis_request_rejects_future_comparison_period() -> None:
+    future_date = (date.today() + timedelta(days=1)).isoformat()
+
+    with pytest.raises(ValidationError, match="cannot end in the future"):
+        AnalysisRequest.model_validate(
+            {
+                "area_of_interest": VALID_REQUEST["area_of_interest"],
+                "baseline_start_date": "2022-01-01",
+                "baseline_end_date": "2022-03-31",
+                "comparison_start_date": future_date,
+                "comparison_end_date": future_date,
             }
         )
 

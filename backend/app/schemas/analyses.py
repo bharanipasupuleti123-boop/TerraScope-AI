@@ -74,6 +74,8 @@ class AnalysisRequest(BaseModel):
             raise ValueError(
                 "The baseline period must end before the comparison period starts."
             )
+        if self.comparison_end_date > date.today():
+            raise ValueError("Observation periods cannot end in the future.")
         return self
 
     def baseline_period(self) -> ObservationPeriod:
@@ -180,3 +182,27 @@ class AnalysisResponse(BaseModel):
     map_layers: list[AnalysisMapLayer]
     evidence_information: AnalysisEvidenceInformation
     important_limitations: list[str]
+
+
+class AnalysisHistoryItem(BaseModel):
+    analysis_id: UUID
+    created_at: datetime
+    status: Literal["completed", "failed"]
+    failure_code: str | None = None
+
+
+class AnalysisHistoryResponse(BaseModel):
+    analyses: list[AnalysisHistoryItem]
+    next_cursor: str | None
+
+
+class ArtifactMetadataResponse(BaseModel):
+    backend: Literal["local", "s3"]
+    bucket: str | None
+    key: str
+    content_type: str
+    content_length: int
+    etag: str
+    version_id: str | None
+    download_reference: str
+    download_expires_in_seconds: int | None

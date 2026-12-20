@@ -4,7 +4,7 @@ import type {
   DynamicWorldPeriod,
   EnvironmentalIndexResult,
   GeoJSONPolygon,
-  MapLayer,
+  VisualizationMapLayer,
 } from '../types/analysis'
 
 export const SAMPLE_DATA_NOTICE =
@@ -21,17 +21,15 @@ const samplePolygon: GeoJSONPolygon = {
   ]],
 }
 
-function sampleLayer(name: string, period: 'baseline' | 'comparison'): MapLayer {
+function sampleLayer(): VisualizationMapLayer {
   return {
-    name,
-    period,
     tile_url_template: '',
     attribution: 'Synthetic fixture; no satellite raster is available.',
     min_zoom: 1,
     max_zoom: 16,
-    visualization_min: null,
-    visualization_max: null,
-    palette: null,
+    visualization_min: -1,
+    visualization_max: 1,
+    palette: ['#8c510a', '#f6e8c3', '#01665e'],
   }
 }
 
@@ -64,7 +62,7 @@ function sampleIndex(
       end_date: '2022-03-31',
       window_midpoint_date: '2022-02-15',
       statistics: statistics(baselineMean),
-      map_layer: sampleLayer(name, 'baseline'),
+      map_layer: sampleLayer(),
       threshold_measurement: null,
       warnings: [SAMPLE_DATA_NOTICE],
     },
@@ -74,7 +72,7 @@ function sampleIndex(
       end_date: '2023-03-31',
       window_midpoint_date: '2023-02-15',
       statistics: statistics(comparisonMean),
-      map_layer: sampleLayer(name, 'comparison'),
+      map_layer: sampleLayer(),
       threshold_measurement: null,
       warnings: [SAMPLE_DATA_NOTICE],
     },
@@ -135,8 +133,8 @@ function sampleLandCoverPeriod(
     mean_top_class_probability: 0.68,
     valid_area_hectares: 8_500,
     classes: sampleClasses(probabilities),
-    label_map_layer: sampleLayer('Synthetic land-cover sample', period),
-    probability_map_layer: sampleLayer('Synthetic probability sample', period),
+    label_map_layer: sampleLayer(),
+    probability_map_layer: sampleLayer(),
     warnings: [SAMPLE_DATA_NOTICE],
   }
 }
@@ -146,7 +144,7 @@ function sampleEvidence(topic: string) {
     strength: 'limited' as const,
     factors: [
       {
-        criterion: 'Sample fixture',
+        criterion: 'data_availability' as const,
         met: false,
         explanation: 'This synthetic assessment is not derived from observations.',
       },
@@ -274,6 +272,8 @@ export const SAMPLE_ANALYSIS: AnalysisResponse = {
     ],
     max_scene_cloud_cover_percent: 35,
     minimum_top1_probability: 0.5,
+    minimum_image_count_warning_threshold: 3,
+    low_coverage_warning_threshold_percent: 80,
     probability_interpretation_note: SAMPLE_DATA_NOTICE,
     transition_interpretation_note: SAMPLE_DATA_NOTICE,
     baseline: sampleLandCoverPeriod(
@@ -292,8 +292,49 @@ export const SAMPLE_ANALYSIS: AnalysisResponse = {
     output_crs: 'Sample fixture only',
     output_resolution_m: 20,
     seasonal_windows_match: true,
-    baseline_quality: { sample_data: true },
-    comparison_quality: { sample_data: true },
+    parameters: {
+      ndvi_decline_threshold: 0.15,
+      vegetation_probability_decline_threshold: 0.15,
+      ndbi_increase_threshold: 0.15,
+      built_probability_increase_threshold: 0.15,
+      minimum_persistent_observations: 3,
+      minimum_persistence_fraction: 0.6,
+      minimum_valid_coverage_percent: 80,
+    },
+    baseline_quality: {
+      period: 'baseline',
+      start_date: '2022-01-01',
+      end_date: '2022-03-31',
+      sentinel2_observation_count: 5,
+      sentinel2_first_observation_date: '2022-01-09',
+      sentinel2_last_observation_date: '2022-03-24',
+      sentinel2_mean_scene_cloud_cover_percent: 18,
+      sentinel2_valid_coverage_percent: 92,
+      sentinel2_mean_valid_observations_per_pixel: 3.5,
+      dynamic_world_observation_count: 5,
+      dynamic_world_first_observation_date: '2022-01-09',
+      dynamic_world_last_observation_date: '2022-03-24',
+      dynamic_world_mean_scene_cloud_cover_percent: 18,
+      dynamic_world_valid_coverage_percent: 92,
+      dynamic_world_mean_contributing_observations_per_valid_pixel: 3.5,
+    },
+    comparison_quality: {
+      period: 'comparison',
+      start_date: '2023-01-01',
+      end_date: '2023-03-31',
+      sentinel2_observation_count: 6,
+      sentinel2_first_observation_date: '2023-01-08',
+      sentinel2_last_observation_date: '2023-03-26',
+      sentinel2_mean_scene_cloud_cover_percent: 16,
+      sentinel2_valid_coverage_percent: 90,
+      sentinel2_mean_valid_observations_per_pixel: 4,
+      dynamic_world_observation_count: 6,
+      dynamic_world_first_observation_date: '2023-01-08',
+      dynamic_world_last_observation_date: '2023-03-26',
+      dynamic_world_mean_scene_cloud_cover_percent: 16,
+      dynamic_world_valid_coverage_percent: 90,
+      dynamic_world_mean_contributing_observations_per_valid_pixel: 4,
+    },
     vegetation: {
       interpretation: 'Sample-only vegetation decrease pattern',
       mean_ndvi_change: -0.07,
@@ -301,6 +342,10 @@ export const SAMPLE_ANALYSIS: AnalysisResponse = {
       mean_vegetation_probability_change: -0.04,
       possible_decline_area: area(12.4),
       persistent_loss_area: area(4.8),
+      persistent_share_of_decline_area_percent: 38.7,
+      ndvi_change_map: null,
+      possible_decline_map: null,
+      persistent_loss_map: null,
       evidence: sampleEvidence('vegetation'),
       warnings: [SAMPLE_DATA_NOTICE],
     },
@@ -310,17 +355,23 @@ export const SAMPLE_ANALYSIS: AnalysisResponse = {
       mean_built_probability_change: 0.03,
       potential_expansion_area: area(8.2),
       persistent_expansion_area: area(3.1),
+      persistent_share_of_expansion_area_percent: 37.8,
+      ndbi_change_map: null,
+      built_probability_change_map: null,
+      expansion_map: null,
       evidence: sampleEvidence('built-up'),
       warnings: [SAMPLE_DATA_NOTICE],
     },
-    transition_matrix: { paired_valid_area: area(8_500) },
+    transition_matrix: null,
     land_cover_conversion_interpretation:
       'Synthetic sample transition only; not a real observation.',
     land_cover_conversion_area: area(8.2),
     possible_vegetation_or_bare_to_built_area: area(5.4),
     important_transitions: [
       {
+        source_class_id: 2,
         source_class_name: 'Grass',
+        target_class_id: 6,
         target_class_name: 'Built area',
         area: area(5.4),
       },

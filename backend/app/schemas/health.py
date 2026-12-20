@@ -6,3 +6,4 @@ from pydantic import BaseModel
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     service: str
+    analysis_store: Literal["available"]

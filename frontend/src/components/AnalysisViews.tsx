@@ -1,14 +1,21 @@
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 
 import { ChangeAreaChart, IndexTrends, LandCoverChart } from './AnalysisCharts'
+import { AnalysisLibrary } from './AnalysisLibrary'
+import { AnalysisReportView } from './AnalysisReportView'
+import { MethodologyView } from './MethodologyView'
 import { SAMPLE_DATA_NOTICE } from '../data/sampleAnalysis'
-import { fetchAnalysisReport } from '../services/api'
 import type {
   AnalysisModule,
   AnalysisResponse,
   AreaMeasurement,
+  GeoJSONPolygon,
 } from '../types/analysis'
 import type { WorkspaceSection } from './SidebarNavigation'
+
+const MapExplorer = lazy(() =>
+  import('./MapExplorer').then((module) => ({ default: module.MapExplorer })),
+)
 
 interface AnalysisViewsProps {
   section: WorkspaceSection
@@ -16,6 +23,9 @@ interface AnalysisViewsProps {
   isSample: boolean
   onLoadSample: () => void
   onNavigate: (section: WorkspaceSection) => void
+  analyses: AnalysisResponse[]
+  onOpenAnalysis: (analysis: AnalysisResponse) => void
+  onAreaSelected: (area: GeoJSONPolygon | null) => void
 }
 
 function formatNumber(value: number | null | undefined, digits = 2): string {
@@ -28,7 +38,7 @@ function formatNumber(value: number | null | undefined, digits = 2): string {
 
 function formatDate(value: string | null | undefined): string {
   if (!value) return 'Not reported'
-  const date = new Date(`${value}T00:00:00`)
+  const date = new Date(value.includes('T') ? value : `${value}T00:00:00`)
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date)
@@ -160,101 +170,252 @@ function OverviewView({
   isSample,
   onLoadSample,
   onNavigate,
+  analyses,
+  onOpenAnalysis,
+  onAreaSelected,
 }: {
   analysis: AnalysisResponse | null
   isSample: boolean
   onLoadSample: () => void
   onNavigate: (section: WorkspaceSection) => void
+  analyses: AnalysisResponse[]
+  onOpenAnalysis: (analysis: AnalysisResponse) => void
+  onAreaSelected: (area: GeoJSONPolygon | null) => void
 }) {
   const [copyStatus, setCopyStatus] = useState('')
 
   async function copyAnalysisId() {
-    if (!analysis || isSample) return
+    const source = displayedAnalysis
+    if (!source || isSample) return
     try {
-      await navigator.clipboard.writeText(analysis.analysis_id)
+      await navigator.clipboard.writeText(source.analysis_id)
       setCopyStatus('Analysis ID copied.')
     } catch {
       setCopyStatus('Copy was blocked. Select and copy the ID above.')
     }
   }
 
-  if (!analysis) {
+  const latestRealAnalysis = analyses[0] ?? null
+  const displayedAnalysis = isSample ? analysis : analysis ?? latestRealAnalysis
+  const monitoredAreaCount = new Set(
+    analyses.map((item) => JSON.stringify(item.selected_region.coordinates)),
+  ).size
+  const area = displayedAnalysis?.selected_region_area_square_kilometres
+  const centroidRing = displayedAnalysis?.selected_region.coordinates[0] ?? []
+  const centerLongitude = centroidRing.length
+    ? centroidRing.reduce((sum, point) => sum + point[0], 0) / centroidRing.length
+    : null
+  const centerLatitude = centroidRing.length
+    ? centroidRing.reduce((sum, point) => sum + point[1], 0) / centroidRing.length
+    : null
+  const change = displayedAnalysis?.change_detection_results ?? null
+  const isDisplayedSample = isSample && displayedAnalysis !== null
+  const ndviMeanChange =
+    displayedAnalysis?.ndvi_results?.baseline.statistics.mean !== null &&
+    displayedAnalysis?.ndvi_results?.baseline.statistics.mean !== undefined &&
+    displayedAnalysis.ndvi_results.comparison.statistics.mean !== null
+      ? displayedAnalysis.ndvi_results.comparison.statistics.mean -
+        displayedAnalysis.ndvi_results.baseline.statistics.mean
+      : null
+  const ndbiMeanChange =
+    displayedAnalysis?.ndbi_results?.baseline.statistics.mean !== null &&
+    displayedAnalysis?.ndbi_results?.baseline.statistics.mean !== undefined &&
+    displayedAnalysis.ndbi_results.comparison.statistics.mean !== null
+      ? displayedAnalysis.ndbi_results.comparison.statistics.mean -
+        displayedAnalysis.ndbi_results.baseline.statistics.mean
+      : null
+
+  if (!displayedAnalysis) {
     return (
       <>
         <SectionHeader
-          description="Run a satellite analysis for real results, or load a clearly marked synthetic fixture to test the interface."
-          eyebrow="ENVIRONMENTAL INTELLIGENCE"
-          title="A clearer view of a changing planet."
+          description="Satellite-powered environmental intelligence for monitoring land cover, vegetation and explainable geospatial change."
+          eyebrow="TERRASCOPE AI · ENVIRONMENTAL INTELLIGENCE"
+          title="See the landscape in context."
         />
-        <div className="welcome-panel">
+        <section className="welcome-panel">
           <div className="welcome-copy">
-            <p className="eyebrow">YOUR MONITORING WORKSPACE</p>
-            <h2>Observe change. Keep the evidence in view.</h2>
+            <p className="eyebrow">SATELLITE-POWERED ENVIRONMENTAL INTELLIGENCE</p>
+            <h2>Ground decisions in observed change.</h2>
             <p>
-              Compare genuine Sentinel-2 observations and Dynamic World land-cover information across a region you choose.
+              Compare genuine Sentinel-2 observations and Dynamic World
+              classifications across a region and time period you choose.
             </p>
             <div className="welcome-actions">
               <button
                 className="button button--primary"
-                onClick={() => onNavigate('explorer')}
+                onClick={() => onNavigate('new-analysis')}
                 type="button"
               >
-                Define an analysis
-                <span aria-hidden="true">&gt;</span>
+                Start an analysis <span aria-hidden="true">→</span>
               </button>
-              <button className="button button--small" onClick={onLoadSample} type="button">
-                Load sample data
+              <button
+                className="button button--small"
+                onClick={() => onNavigate('methodology')}
+                type="button"
+              >
+                Explore the methodology
               </button>
             </div>
-            <p className="sample-action-note">
-              Sample values are synthetic UI test inputs only; no API request or satellite retrieval is made.
-            </p>
           </div>
-          <div className="welcome-graphic" aria-hidden="true">
-            <div className="graphic-orbit graphic-orbit--one" />
-            <div className="graphic-orbit graphic-orbit--two" />
-            <div className="graphic-continent graphic-continent--one" />
-            <div className="graphic-continent graphic-continent--two" />
-            <span className="graphic-dot graphic-dot--one" />
-            <span className="graphic-dot graphic-dot--two" />
+          <div className="welcome-aside">
+            <span className="welcome-aside-label">OBSERVATION PRINCIPLE</span>
+            <strong>Evidence before interpretation.</strong>
+            <p>Observed surface change does not establish cause.</p>
           </div>
+        </section>
+
+        <div className="dashboard-stat-grid">
+          <MetricCard
+            detail="Completed results saved in this browser"
+            label="Completed analyses"
+            value={analyses.length}
+          />
+          <MetricCard
+            detail="Unique AOI geometries in saved results"
+            label="Monitoring areas"
+            value={monitoredAreaCount}
+            tone="sage"
+          />
+          <MetricCard
+            detail="Real results are shown when available"
+            label="Latest analysis"
+            value={latestRealAnalysis ? formatDate(latestRealAnalysis.created_at) : '—'}
+            tone="ink"
+          />
         </div>
-        <div className="overview-empty-grid">
-          <MetricCard label="Monitored area" value="—" detail="No region selected" />
-          <MetricCard label="Vegetation change" value="—" detail="No analysis yet" tone="sage" />
-          <MetricCard label="Built-up change" value="—" detail="No analysis yet" tone="amber" />
-          <MetricCard label="Observation quality" value="—" detail="No satellite observations" tone="ink" />
-        </div>
-        <div className="card empty-summary">
-          <span className="empty-status-dot" />
+
+        <div className="section-subheading">
           <div>
-            <strong>No analysis has been run</strong>
-            <p>Environmental measurements and detected changes will appear after a successful API analysis.</p>
+            <p className="eyebrow">GEOSPATIAL WORKSPACE</p>
+            <h2>Monitoring map</h2>
           </div>
+          <button
+            className="inline-link"
+            onClick={() => onNavigate('monitoring-map')}
+            type="button"
+          >
+            Open full map <span aria-hidden="true">→</span>
+          </button>
         </div>
+        <Suspense fallback={<div className="loading-panel">Loading map tools…</div>}>
+          <MapExplorer
+            analysis={null}
+            areaOfInterest={null}
+            heading="Choose a monitoring area"
+            onAreaSelected={(area) => {
+              onAreaSelected(area)
+              if (area) onNavigate('new-analysis')
+            }}
+          />
+        </Suspense>
+
+        <section className="dashboard-bottom-grid">
+          <article className="card dashboard-activity">
+            <div className="card-heading">
+              <div>
+                <p className="eyebrow">RECENT ACTIVITY</p>
+                <h3>Latest analyses</h3>
+              </div>
+              <button
+                className="inline-link"
+                onClick={() => onNavigate('history')}
+                type="button"
+              >
+                View history <span aria-hidden="true">→</span>
+              </button>
+            </div>
+            {analyses.length === 0 ? (
+              <p className="muted-copy">
+                Completed analysis activity will appear here. No results have
+                been saved in this browser yet.
+              </p>
+            ) : (
+              <div className="activity-list">
+                {analyses.slice(0, 4).map((item) => (
+                  <button
+                    className="activity-row"
+                    key={item.analysis_id}
+                    onClick={() => onOpenAnalysis(item)}
+                    type="button"
+                  >
+                    <span className="activity-marker" aria-hidden="true" />
+                    <span className="activity-main">
+                      <strong>
+                        {item.selected_region_area_square_kilometres.toLocaleString(
+                          undefined,
+                          { maximumFractionDigits: 1 },
+                        )}{' '}
+                        km² area
+                      </strong>
+                      <small>
+                        {item.baseline_period.start_date} — {item.comparison_period.end_date}
+                      </small>
+                    </span>
+                    <span className="activity-date">{formatDate(item.created_at)}</span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </article>
+          <article className="card dashboard-report">
+            <p className="eyebrow">REPORT LIBRARY</p>
+            <h3>Evidence ready to share</h3>
+            <p className="muted-copy">
+              Generate a PDF report from any completed analysis, including its
+              data sources, observation quality and limitations.
+            </p>
+            <button
+              className="button button--small"
+              onClick={() => onNavigate('reports')}
+              type="button"
+            >
+              Browse reports <span aria-hidden="true">→</span>
+            </button>
+          </article>
+        </section>
+        <p className="sample-action-note">
+          Need to preview the interface? The synthetic sample remains available
+          for UI testing only and is never presented as satellite evidence.
+          <button className="text-button" onClick={onLoadSample} type="button">
+            Load sample
+          </button>
+        </p>
       </>
     )
   }
-
-  const change = analysis.change_detection_results
-  const area = analysis.selected_region_area_square_kilometres
-  const centroidRing = analysis.selected_region.coordinates[0]
-  const centerLongitude =
-    centroidRing.reduce((sum, point) => sum + point[0], 0) / centroidRing.length
-  const centerLatitude =
-    centroidRing.reduce((sum, point) => sum + point[1], 0) / centroidRing.length
 
   return (
     <>
       <SectionHeader
         description={
-          isSample
+          isDisplayedSample
             ? 'Synthetic fixture values demonstrate the interface only; they are not satellite observations or environmental evidence.'
             : 'A decision-ready snapshot of the latest evidence-backed comparison.'
         }
-        eyebrow={isSample ? 'SYNTHETIC SAMPLE DATA' : 'DASHBOARD OVERVIEW'}
-        title={isSample ? 'Sample monitoring overview' : 'Monitoring overview'}
+        eyebrow={isDisplayedSample ? 'SYNTHETIC SAMPLE DATA' : 'MONITORING OVERVIEW'}
+        title={isDisplayedSample ? 'Sample monitoring overview' : 'Environmental monitoring'}
       />
+      <div className="dashboard-stat-grid">
+        <MetricCard
+          detail="Completed backend results saved in this browser"
+          label="Completed analyses"
+          value={analyses.length}
+        />
+        <MetricCard
+          detail="Unique AOI geometries in saved results"
+          label="Monitoring areas"
+          value={monitoredAreaCount}
+          tone="sage"
+        />
+        <MetricCard
+          detail="Most recent saved result"
+          label="Latest analysis"
+          value={analyses[0] ? formatDate(analyses[0].created_at) : 'Current result'}
+          tone="ink"
+        />
+      </div>
       <div className="analysis-context card">
         <div className="region-summary">
           <span className="context-icon" aria-hidden="true">
@@ -266,25 +427,27 @@ function OverviewView({
           <div>
             <span className="card-kicker">SELECTED REGION</span>
             <strong>Area of interest</strong>
-            <small>{centerLatitude.toFixed(3)}°, {centerLongitude.toFixed(3)}° · Polygon</small>
+            <small>
+              {centerLatitude?.toFixed(3)}°, {centerLongitude?.toFixed(3)}° · Polygon
+            </small>
           </div>
         </div>
         <div className="context-divider" />
         <div className="period-summary">
           <span className="card-kicker">OBSERVATION PERIODS</span>
-          <div><span>Baseline</span><strong>{analysis.baseline_period.start_date} — {analysis.baseline_period.end_date}</strong></div>
-          <div><span>Comparison</span><strong>{analysis.comparison_period.start_date} — {analysis.comparison_period.end_date}</strong></div>
+          <div><span>Baseline</span><strong>{displayedAnalysis.baseline_period.start_date} — {displayedAnalysis.baseline_period.end_date}</strong></div>
+          <div><span>Comparison</span><strong>{displayedAnalysis.comparison_period.start_date} — {displayedAnalysis.comparison_period.end_date}</strong></div>
         </div>
         <div className="context-divider" />
         <div className="analysis-id-summary">
-          <span className="card-kicker">{isSample ? 'SAMPLE FIXTURE' : 'SAVED ANALYSIS ID'}</span>
-          <code>{isSample ? 'SAMPLE ONLY' : analysis.analysis_id}</code>
+          <span className="card-kicker">{isDisplayedSample ? 'SAMPLE FIXTURE' : 'SAVED ANALYSIS ID'}</span>
+          <code>{isDisplayedSample ? 'SAMPLE ONLY' : displayedAnalysis.analysis_id}</code>
           <small>
-            {isSample
+            {isDisplayedSample
               ? 'Not a saved analysis; cannot be reopened.'
               : 'Automatically created when the analysis succeeds. Keep it to reopen this result.'}
           </small>
-          {!isSample && (
+          {!isDisplayedSample && (
             <button className="text-button" onClick={copyAnalysisId} type="button">
               Copy ID
             </button>
@@ -295,55 +458,73 @@ function OverviewView({
 
       <div className="metric-grid">
         <MetricCard
-          detail={isSample ? 'Synthetic fixture value; not a measured area' : 'Spherical AOI estimate · equal-area grid used for change area'}
-          label={isSample ? 'Sample AOI area' : 'Monitored area'}
+          detail={isDisplayedSample ? 'Synthetic fixture value; not a measured area' : 'AOI area estimate; change areas use equal-area pixel measurements'}
+          label={isDisplayedSample ? 'Sample AOI area' : 'Monitored area'}
           value={`${formatNumber(area)} km²`}
           tone="ink"
         />
         <MetricCard
-          detail={isSample ? 'Synthetic fixture signal; not an observation' : change?.vegetation.interpretation ?? 'Change detection not requested'}
-          label={isSample ? 'Sample vegetation signal' : 'Vegetation signal'}
-          value={change ? formatNumber(change.vegetation.mean_ndvi_change, 3) : '—'}
+          detail={isDisplayedSample ? 'Synthetic fixture signal; not an observation' : displayedAnalysis.ndvi_results ? 'Difference in mean period NDVI; seasonal effects may contribute' : 'Index analysis not requested'}
+          label={isDisplayedSample ? 'Sample vegetation signal' : 'NDVI mean change'}
+          value={formatNumber(ndviMeanChange, 3)}
           tone="green"
         />
         <MetricCard
-          detail={
-            isSample
-              ? 'Synthetic fixture signal; not an observation'
-              : change?.urban.interpretation ??
-                (hasModule(analysis, 'change_detection') ? 'No comparable result' : 'Change detection not requested')
-          }
-          label={isSample ? 'Sample built-up signal' : 'Built-up signal'}
-          value={change ? formatNumber(change.urban.mean_built_probability_change, 3) : '—'}
+          detail={isDisplayedSample ? 'Synthetic fixture signal; not an observation' : displayedAnalysis.ndbi_results ? 'Difference in mean period NDBI; not a built-up classification' : 'Index analysis not requested'}
+          label={isDisplayedSample ? 'Sample built-up signal' : 'NDBI mean change'}
+          value={isDisplayedSample ? (change ? formatNumber(change.urban.mean_built_probability_change, 3) : '—') : formatNumber(ndbiMeanChange, 3)}
           tone="amber"
         />
         <MetricCard
-          detail={isSample ? 'Synthetic coverage fields; zero satellite observations retrieved' : 'Sentinel-2 valid AOI coverage · baseline / comparison'}
-          label={isSample ? 'Sample quality fields' : 'Observation quality'}
-          value={isSample ? 'Synthetic' : `${formatNumber(analysis.data_quality.sentinel2_baseline.valid_coverage_percent, 0)}% / ${formatNumber(analysis.data_quality.sentinel2_comparison.valid_coverage_percent, 0)}%`}
+          detail={isDisplayedSample ? 'Synthetic coverage fields; zero satellite observations retrieved' : 'Sentinel-2 valid AOI coverage · baseline / comparison'}
+          label={isDisplayedSample ? 'Sample quality fields' : 'Observation quality'}
+          value={isDisplayedSample ? 'Synthetic' : `${formatNumber(displayedAnalysis.data_quality.sentinel2_baseline.valid_coverage_percent, 0)}% / ${formatNumber(displayedAnalysis.data_quality.sentinel2_comparison.valid_coverage_percent, 0)}%`}
           tone="sage"
         />
       </div>
+
+      <div className="section-subheading">
+        <div>
+          <p className="eyebrow">{isDisplayedSample ? 'SYNTHETIC SAMPLE' : 'LATEST RESULT'}</p>
+          <h2>Satellite map</h2>
+        </div>
+        <button
+          className="inline-link"
+          onClick={() => onNavigate('monitoring-map')}
+          type="button"
+        >
+          Open monitoring map <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      <Suspense fallback={<div className="loading-panel">Loading map tools…</div>}>
+        <MapExplorer
+          analysis={displayedAnalysis}
+          areaOfInterest={displayedAnalysis.selected_region}
+          heading="Analysis layers"
+          isSample={isDisplayedSample}
+          onAreaSelected={onAreaSelected}
+        />
+      </Suspense>
 
       <div className="overview-grid">
         <article className="card change-summary-card">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">{isSample ? 'SYNTHETIC SCREENING OUTPUT' : 'DETECTED SIGNALS'}</p>
-              <h3>{isSample ? 'Illustrative change signals' : 'Environmental change'}</h3>
+              <p className="eyebrow">{isDisplayedSample ? 'SYNTHETIC SCREENING OUTPUT' : 'DETECTED SIGNALS'}</p>
+              <h3>{isDisplayedSample ? 'Illustrative change signals' : 'Environmental change'}</h3>
             </div>
-            {change && <span className={`status-pill${!isSample && change.status === 'available' ? ' status-pill--green' : ''}`}>{isSample ? 'sample only' : change.status}</span>}
+            {change && <span className={`status-pill${!isDisplayedSample && change.status === 'available' ? ' status-pill--green' : ''}`}>{isDisplayedSample ? 'sample only' : change.status}</span>}
           </div>
           {change ? (
             <div className="change-summary-list">
               <div>
                 <span className="signal-marker signal-marker--vegetation" />
-                <span><strong>{isSample ? 'Illustrative vegetation signal' : change.vegetation.interpretation}</strong><small>{isSample ? 'Synthetic index and class-probability values' : 'NDVI and Dynamic World indicators'}</small></span>
+                <span><strong>{isDisplayedSample ? 'Illustrative vegetation signal' : change.vegetation.interpretation}</strong><small>{isDisplayedSample ? 'Synthetic index and class-probability values' : 'NDVI and Dynamic World indicators'}</small></span>
                 <b><AreaValue area={change.vegetation.possible_decline_area} /></b>
               </div>
               <div>
                 <span className="signal-marker signal-marker--built" />
-                <span><strong>{isSample ? 'Illustrative built-up signal' : change.urban.interpretation}</strong><small>{isSample ? 'Synthetic index and class-probability values' : 'NDBI and built probability screening'}</small></span>
+                <span><strong>{isDisplayedSample ? 'Illustrative built-up signal' : change.urban.interpretation}</strong><small>{isDisplayedSample ? 'Synthetic index and class-probability values' : 'NDBI and built probability screening'}</small></span>
                 <b><AreaValue area={change.urban.potential_expansion_area} /></b>
               </div>
               <p className="interpretation-note">{change.interpretation_note}</p>
@@ -359,37 +540,116 @@ function OverviewView({
         <article className="card observation-card">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">{isSample ? 'SYNTHETIC FIELDS' : 'DATA COVERAGE'}</p>
-              <h3>{isSample ? 'No satellite observations' : 'Satellite observations'}</h3>
+              <p className="eyebrow">{isDisplayedSample ? 'SYNTHETIC FIELDS' : 'DATA COVERAGE'}</p>
+              <h3>{isDisplayedSample ? 'No satellite observations' : 'Satellite observations'}</h3>
             </div>
             <span className="coverage-icon" aria-hidden="true">S2</span>
           </div>
-          {isSample ? (
+          {isDisplayedSample ? (
             <p className="sample-observation-note">
               {SAMPLE_DATA_NOTICE} Sample counts, dates, and coverage fields below are synthetic.
             </p>
           ) : (
             <>
-              <ObservationRow label="Baseline" metadata={analysis.data_quality.sentinel2_baseline} />
-              <ObservationRow label="Comparison" metadata={analysis.data_quality.sentinel2_comparison} />
+              <ObservationRow label="Baseline" metadata={displayedAnalysis.data_quality.sentinel2_baseline} />
+              <ObservationRow label="Comparison" metadata={displayedAnalysis.data_quality.sentinel2_comparison} />
             </>
           )}
           <div className="observation-source">
-            {analysis.satellite_sources.map((source) => <span key={source}>{source}</span>)}
+            {displayedAnalysis.satellite_sources.map((source) => <span key={source}>{source}</span>)}
           </div>
         </article>
       </div>
 
       <div className="section-subheading">
         <div>
-          <p className="eyebrow">{isSample ? 'SYNTHETIC INDICATOR SNAPSHOT' : 'INDICATOR SNAPSHOT'}</p>
-          <h2>{isSample ? 'Illustrative period values' : 'Period summaries'}</h2>
+          <p className="eyebrow">{isDisplayedSample ? 'SYNTHETIC SAMPLE' : 'DYNAMIC WORLD'}</p>
+          <h2>Land-cover monitoring</h2>
+        </div>
+        <button
+          className="inline-link"
+          onClick={() => onNavigate('land-cover')}
+          type="button"
+        >
+          View class comparison <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      <div className="dashboard-land-cover">
+        <LandCoverChart analysis={displayedAnalysis} isSample={isDisplayedSample} />
+      </div>
+
+      <div className="section-subheading">
+        <div>
+          <p className="eyebrow">{isDisplayedSample ? 'SYNTHETIC INDICATOR SNAPSHOT' : 'INDICATOR SNAPSHOT'}</p>
+          <h2>{isDisplayedSample ? 'Illustrative period values' : 'Period summaries'}</h2>
         </div>
         <button className="inline-link" onClick={() => onNavigate('trends')} type="button">
           Explore index summaries <span aria-hidden="true">&gt;</span>
         </button>
       </div>
-      <IndexTrends analysis={analysis} isSample={isSample} />
+      <IndexTrends analysis={displayedAnalysis} isSample={isDisplayedSample} />
+      <section className="dashboard-bottom-grid">
+        <article className="card dashboard-activity">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">RECENT ACTIVITY</p>
+              <h3>Latest analyses</h3>
+            </div>
+            <button
+              className="inline-link"
+              onClick={() => onNavigate('history')}
+              type="button"
+            >
+              View history <span aria-hidden="true">→</span>
+            </button>
+          </div>
+          {analyses.length === 0 ? (
+            <p className="muted-copy">No real analyses are saved in this browser yet.</p>
+          ) : (
+            <div className="activity-list">
+              {analyses.slice(0, 4).map((item) => (
+                <button
+                  className="activity-row"
+                  key={item.analysis_id}
+                  onClick={() => onOpenAnalysis(item)}
+                  type="button"
+                >
+                  <span className="activity-marker" aria-hidden="true" />
+                  <span className="activity-main">
+                    <strong>
+                      {item.selected_region_area_square_kilometres.toLocaleString(
+                        undefined,
+                        { maximumFractionDigits: 1 },
+                      )}{' '}
+                      km² area
+                    </strong>
+                    <small>
+                      {item.baseline_period.start_date} — {item.comparison_period.end_date}
+                    </small>
+                  </span>
+                  <span className="activity-date">{formatDate(item.created_at)}</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </article>
+        <article className="card dashboard-report">
+          <p className="eyebrow">RECENT REPORTS</p>
+          <h3>Reports from saved analyses</h3>
+          <p className="muted-copy">
+            PDFs are generated on request from each saved result; no report is
+            represented as prepared before download.
+          </p>
+          <button
+            className="button button--small"
+            onClick={() => onNavigate('reports')}
+            type="button"
+          >
+            Browse report library <span aria-hidden="true">→</span>
+          </button>
+        </article>
+      </section>
     </>
   )
 }
@@ -559,10 +819,12 @@ function LandCoverView({
               <thead>
                 <tr>
                   <th scope="col">Class</th>
-                  <th scope="col">{isSample ? 'Sample baseline value' : 'Baseline probability'}</th>
-                  <th scope="col">{isSample ? 'Sample comparison value' : 'Comparison probability'}</th>
-                  <th scope="col">{isSample ? 'Sample baseline area' : 'Baseline expected area'}</th>
-                  <th scope="col">{isSample ? 'Sample comparison area' : 'Comparison expected area'}</th>
+                  <th scope="col">Baseline probability</th>
+                  <th scope="col">Comparison probability</th>
+                  <th scope="col">Probability change</th>
+                  <th scope="col">Baseline expected area</th>
+                  <th scope="col">Comparison expected area</th>
+                  <th scope="col">Expected area change</th>
                 </tr>
               </thead>
               <tbody>
@@ -575,8 +837,25 @@ function LandCoverView({
                       <th scope="row">{baselineClass.class_name}</th>
                       <td>{formatNumber(baselineClass.mean_probability * 100, 1)}%</td>
                       <td>{formatNumber(comparisonClass ? comparisonClass.mean_probability * 100 : null, 1)}%</td>
+                      <td>
+                        {formatNumber(
+                          comparisonClass
+                            ? (comparisonClass.mean_probability - baselineClass.mean_probability) * 100
+                            : null,
+                          1,
+                        )} pp
+                      </td>
                       <td>{formatNumber(baselineClass.probability_weighted_area_hectares, 1)} ha</td>
                       <td>{formatNumber(comparisonClass?.probability_weighted_area_hectares, 1)} ha</td>
+                      <td>
+                        {formatNumber(
+                          comparisonClass
+                            ? comparisonClass.probability_weighted_area_hectares -
+                                baselineClass.probability_weighted_area_hectares
+                            : null,
+                          1,
+                        )} ha
+                      </td>
                     </tr>
                   )
                 })}
@@ -585,10 +864,86 @@ function LandCoverView({
           </div>
         </article>
       )}
+      {distribution?.baseline && distribution.comparison && (
+        <p className="muted-copy">
+          Dynamic World candidate observations: baseline {distribution.baseline.candidate_observation_count},
+          {' '}comparison {distribution.comparison.candidate_observation_count}. Mean top-class probabilities:
+          {' '}{formatNumber(distribution.baseline.mean_top_class_probability * 100, 1)}% and
+          {' '}{formatNumber(distribution.comparison.mean_top_class_probability * 100, 1)}%.
+          These probability-weighted area differences are not pixel transitions.
+        </p>
+      )}
+      {analysis.change_detection_results?.transition_matrix && (
+        <PixelTransitionSummary
+          matrix={analysis.change_detection_results.transition_matrix}
+          isSample={isSample}
+        />
+      )}
       {distribution?.warnings.map((warning) => (
         <p className="warning-line" key={warning}>{warning}</p>
       ))}
     </>
+  )
+}
+
+function PixelTransitionSummary({
+  matrix,
+  isSample,
+}: {
+  matrix: NonNullable<NonNullable<AnalysisResponse['change_detection_results']>['transition_matrix']>
+  isSample: boolean
+}) {
+  const transitions = matrix.rows
+    .flatMap((row) =>
+      row.transitions.map((transition) => ({
+        source: row.source_class_name,
+        target: transition.target_class_name,
+        area: transition.area,
+      })),
+    )
+    .filter((transition) => transition.area.hectares > 0)
+    .sort((first, second) => second.area.hectares - first.area.hectares)
+    .slice(0, 10)
+
+  return (
+    <article className="card class-table-card">
+      <div className="card-heading">
+        <div>
+          <p className="eyebrow">{isSample ? 'SYNTHETIC TRANSITIONS' : 'PIXEL-TO-PIXEL TRANSITIONS'}</p>
+          <h3>Modal land-cover transitions</h3>
+        </div>
+        <span className="resolution-badge">
+          {formatNumber(matrix.paired_valid_area.square_kilometres, 1)} km² paired area
+        </span>
+      </div>
+      <p className="muted-copy">
+        {matrix.area_basis} This is distinct from the probability-weighted class-area differences above.
+      </p>
+      {transitions.length === 0 ? (
+        <p className="muted-copy">No non-zero pixel transitions were returned.</p>
+      ) : (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Baseline class</th>
+                <th scope="col">Comparison class</th>
+                <th scope="col">Area</th>
+              </tr>
+            </thead>
+            <tbody>
+              {transitions.map((transition) => (
+                <tr key={`${transition.source}-${transition.target}`}>
+                  <th scope="row">{transition.source}</th>
+                  <td>{transition.target}</td>
+                  <td>{formatNumber(transition.area.hectares, 1)} ha</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </article>
   )
 }
 
@@ -622,6 +977,56 @@ function TrendView({
             <strong>{isSample ? 'Sample data notice' : 'Interpretation note'}</strong>
             <span>{isSample ? SAMPLE_DATA_NOTICE : 'Only two observation windows are available. Do not interpret these points as a long-term trend.'}</span>
           </div>
+          <article className="card class-table-card">
+            <div className="card-heading">
+              <div>
+                <p className="eyebrow">RETURNED PERIOD SUMMARIES</p>
+                <h3>Index values and differences</h3>
+              </div>
+            </div>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Index</th>
+                    <th scope="col">Baseline mean</th>
+                    <th scope="col">Comparison mean</th>
+                    <th scope="col">Difference</th>
+                    <th scope="col">Valid pixels (base / comparison)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {([
+                    ['NDVI', analysis.ndvi_results],
+                    ['NDBI', analysis.ndbi_results],
+                    ['NDMI', analysis.ndmi_results],
+                  ] as const).map(([name, index]) => (
+                    <tr key={name}>
+                      <th scope="row">{name}</th>
+                      <td>{formatNumber(index?.baseline.statistics.mean, 3)}</td>
+                      <td>{formatNumber(index?.comparison.statistics.mean, 3)}</td>
+                      <td>
+                        {formatNumber(
+                          index?.baseline.statistics.mean !== null &&
+                            index?.baseline.statistics.mean !== undefined &&
+                            index.comparison.statistics.mean !== null
+                            ? index.comparison.statistics.mean -
+                                index.baseline.statistics.mean
+                            : null,
+                          3,
+                        )}
+                      </td>
+                      <td>
+                        {index
+                          ? `${index.baseline.statistics.valid_pixel_count.toLocaleString()} / ${index.comparison.statistics.valid_pixel_count.toLocaleString()}`
+                          : 'Not returned'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
           <IndexTrends analysis={analysis} isSample={isSample} />
         </>
       )}
@@ -798,14 +1203,16 @@ function EvidenceView({
 function ReportsView({
   analysis,
   isSample,
+  analyses,
+  onOpenAnalysis,
+  onNavigate,
 }: {
   analysis: AnalysisResponse | null
   isSample: boolean
+  analyses: AnalysisResponse[]
+  onOpenAnalysis: (analysis: AnalysisResponse) => void
+  onNavigate: (section: WorkspaceSection) => void
 }) {
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false)
-  const [reportError, setReportError] = useState<string | null>(null)
-  const [reportStatus, setReportStatus] = useState<string | null>(null)
-
   function downloadAnalysis() {
     if (!analysis) return
     const exportData = isSample
@@ -822,101 +1229,33 @@ function ReportsView({
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `terrawatch-${isSample ? 'sample' : 'analysis'}-${analysis.analysis_id}.json`
+    link.download = `terrascope-${isSample ? 'sample' : 'analysis'}-${analysis.analysis_id}.json`
     document.body.append(link)
     link.click()
     link.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  async function downloadPdf() {
-    if (!analysis || isSample) return
-    setIsDownloadingPdf(true)
-    setReportError(null)
-    setReportStatus(null)
-    try {
-      const report = await fetchAnalysisReport(analysis.analysis_id)
-      const url = URL.createObjectURL(report)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `terrawatch-environmental-report-${analysis.analysis_id}.pdf`
-      document.body.append(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setReportStatus('PDF download started. Check your browser downloads if it does not appear.')
-    } catch (error: unknown) {
-      setReportError(
-        error instanceof Error ? error.message : 'The PDF report could not be downloaded.',
-      )
-    } finally {
-      setIsDownloadingPdf(false)
-    }
-  }
-
   return (
     <>
-      <SectionHeader
-        description={
-          isSample
-            ? 'Sample values cannot be turned into an environmental report. Export the fixture as explicitly marked JSON for UI testing.'
-            : 'PDF reports are available after a real analysis finishes and is saved. The analysis ID is generated automatically; no manual ID is needed to create or download a new report.'
-        }
-        eyebrow={isSample ? 'SYNTHETIC SAMPLE DATA' : 'ENVIRONMENTAL REPORTS'}
-        title={isSample ? 'Sample export only' : 'Evidence-backed report'}
+      <AnalysisLibrary
+        analyses={analyses}
+        onNavigate={onNavigate}
+        onOpenAnalysis={onOpenAnalysis}
+        section="reports"
       />
-      {analysis ? (
-        <article className="card report-card">
-          <div className="report-icon" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M6 3.5h11l5 5V24H6V3.5Z" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M17 4v5h5M9 14h10M9 18h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
+      {isSample && analysis && (
+        <section className="sample-export-panel">
+          <div>
+            <p className="eyebrow">SYNTHETIC UI FIXTURE</p>
+            <h2>Sample values are not environmental evidence</h2>
+            <p>{SAMPLE_DATA_NOTICE} PDF generation is disabled for this fixture.</p>
           </div>
-          <div className="report-copy">
-            <p className="eyebrow">{isSample ? 'SYNTHETIC UI FIXTURE' : 'SAVED ANALYSIS'}</p>
-            <h2>{isSample ? 'Sample data · not evidence' : `Analysis ${analysis.analysis_id.slice(0, 8)}…`}</h2>
-            <p>
-              {isSample
-                ? `${SAMPLE_DATA_NOTICE} No PDF is available for this fixture.`
-                : `The PDF includes sources, observations, measured indices, model outputs, possible changes, mapped area and limitations for ${analysis.satellite_sources.join(' and ')}. It is not a causal assessment.`}
-            </p>
-            <div className="report-meta">
-              <span>{analysis.requested_analysis_modules.join(' · ')}</span>
-              <span>{analysis.baseline_period.start_date} → {analysis.comparison_period.end_date}</span>
-            </div>
-          </div>
-          <div className="report-actions">
-            <button
-              className="button button--primary"
-              disabled={isSample || isDownloadingPdf}
-              onClick={downloadPdf}
-              type="button"
-            >
-              {isSample ? 'PDF unavailable for sample' : isDownloadingPdf ? 'Preparing PDF…' : 'Download PDF'}
-              {!isSample && <span aria-hidden="true">↓</span>}
-            </button>
-            <button className="button button--small" onClick={downloadAnalysis} type="button">
-              {isSample ? 'Export marked sample JSON' : 'Download JSON'}
-            </button>
-          </div>
-        </article>
-      ) : (
-        <EmptyState
-          description="Go to Satellite explorer, enter your own area and observation dates, and run a real analysis. Once it completes and is saved, its PDF and JSON downloads appear here."
-          title="Run an analysis to create a report"
-        />
+          <button className="button button--small" onClick={downloadAnalysis} type="button">
+            Export marked sample JSON
+          </button>
+        </section>
       )}
-      {reportError && <p className="form-error" role="alert">{reportError}</p>}
-      {reportStatus && <p className="download-status" role="status">{reportStatus}</p>}
-      <div className="notice-banner notice-banner--subtle">
-        <strong>{isSample ? 'Sample export warning' : 'Report provenance'}</strong>
-        <span>
-          {isSample
-            ? 'The JSON export is marked as synthetic UI test data. It is not submitted to the backend, persisted, or suitable as environmental evidence.'
-            : 'The PDF uses saved analysis values only. It embeds a Sentinel-2 tile preview when the temporary Earth Engine map URL is available; otherwise, it clearly labels the AOI outline-only map.'}
-        </span>
-      </div>
     </>
   )
 }
@@ -927,10 +1266,38 @@ export function AnalysisViews({
   isSample,
   onLoadSample,
   onNavigate,
+  analyses,
+  onOpenAnalysis,
+  onAreaSelected,
 }: AnalysisViewsProps) {
   switch (section) {
     case 'overview':
-      return <OverviewView analysis={analysis} isSample={isSample} onLoadSample={onLoadSample} onNavigate={onNavigate} />
+      return (
+        <OverviewView
+          analysis={analysis}
+          analyses={analyses}
+          isSample={isSample}
+          onAreaSelected={onAreaSelected}
+          onLoadSample={onLoadSample}
+          onNavigate={onNavigate}
+          onOpenAnalysis={onOpenAnalysis}
+        />
+      )
+    case 'analysis-report':
+      return analysis ? (
+        <AnalysisReportView
+          analysis={analysis}
+          isSample={isSample}
+          onNavigate={onNavigate}
+        />
+      ) : (
+        <EmptyState
+          description="Run or open an analysis to view its measurements, map layers, data quality, and limitations."
+          onAction={() => onNavigate('new-analysis')}
+          action="Start an analysis"
+          title="No analysis report is available"
+        />
+      )
     case 'change':
       return <ChangeView analysis={analysis} isSample={isSample} />
     case 'land-cover':
@@ -940,7 +1307,26 @@ export function AnalysisViews({
     case 'evidence':
       return <EvidenceView analysis={analysis} isSample={isSample} />
     case 'reports':
-      return <ReportsView analysis={analysis} isSample={isSample} />
+      return (
+        <ReportsView
+          analysis={analysis}
+          analyses={analyses}
+          isSample={isSample}
+          onNavigate={onNavigate}
+          onOpenAnalysis={onOpenAnalysis}
+        />
+      )
+    case 'history':
+      return (
+        <AnalysisLibrary
+          analyses={analyses}
+          onNavigate={onNavigate}
+          onOpenAnalysis={onOpenAnalysis}
+          section="history"
+        />
+      )
+    case 'methodology':
+      return <MethodologyView />
     default:
       return null
   }

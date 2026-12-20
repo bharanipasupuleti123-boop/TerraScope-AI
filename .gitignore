@@ -16,3 +16,4 @@ frontend/coverage/
 *.sqlite
 *.sqlite3
 *.db
+backend/data/artifacts/

@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
+from app.api.errors import APIError
 from app.schemas.analysis import SatelliteRetrievalRequest
 from app.schemas.land_cover_transitions import (
     DynamicWorldTransitionRequest,
@@ -33,14 +34,18 @@ def retrieve_sentinel2(
     try:
         return retrieve_sentinel2_comparison(request)
     except InsufficientSatelliteObservationsError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+        raise APIError(422, "insufficient_observations", str(error)) from error
     except EarthEngineUnavailableError as error:
-        status_code = 504 if error.reason == "timeout" else 503
-        raise HTTPException(status_code=status_code, detail=error.message) from error
+        timed_out = error.reason == "timeout"
+        raise APIError(
+            504 if timed_out else 503,
+            "earth_engine_timeout" if timed_out else "earth_engine_unavailable",
+            error.message,
+        ) from error
     except SatelliteRetrievalTimeoutError as error:
-        raise HTTPException(status_code=504, detail=str(error)) from error
+        raise APIError(504, "satellite_retrieval_timeout", str(error)) from error
     except SatelliteRetrievalError as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        raise APIError(502, "satellite_retrieval_failed", str(error)) from error
 
 
 @router.post(
@@ -54,9 +59,13 @@ def retrieve_dynamic_world_transitions(
     try:
         return retrieve_dynamic_world_transition_analysis(request)
     except EarthEngineUnavailableError as error:
-        status_code = 504 if error.reason == "timeout" else 503
-        raise HTTPException(status_code=status_code, detail=error.message) from error
+        timed_out = error.reason == "timeout"
+        raise APIError(
+            504 if timed_out else 503,
+            "earth_engine_timeout" if timed_out else "earth_engine_unavailable",
+            error.message,
+        ) from error
     except LandCoverTransitionTimeoutError as error:
-        raise HTTPException(status_code=504, detail=str(error)) from error
+        raise APIError(504, "transition_analysis_timeout", str(error)) from error
     except LandCoverTransitionAnalysisError as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        raise APIError(502, "transition_analysis_failed", str(error)) from error

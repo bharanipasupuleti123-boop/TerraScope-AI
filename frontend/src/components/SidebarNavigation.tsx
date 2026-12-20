@@ -2,7 +2,11 @@ import type { ReactNode } from 'react'
 
 export type WorkspaceSection =
   | 'overview'
-  | 'explorer'
+  | 'analysis-report'
+  | 'new-analysis'
+  | 'monitoring-map'
+  | 'history'
+  | 'methodology'
   | 'change'
   | 'land-cover'
   | 'trends'
@@ -17,15 +21,14 @@ interface SidebarNavigationProps {
 const navigation: Array<{
   id: WorkspaceSection
   label: string
-  group: 'Workspace' | 'Analysis'
 }> = [
-  { id: 'overview', label: 'Overview', group: 'Workspace' },
-  { id: 'explorer', label: 'Satellite explorer', group: 'Workspace' },
-  { id: 'change', label: 'Change analysis', group: 'Analysis' },
-  { id: 'land-cover', label: 'Land-cover comparison', group: 'Analysis' },
-  { id: 'trends', label: 'Historical trends', group: 'Analysis' },
-  { id: 'evidence', label: 'Evidence centre', group: 'Analysis' },
-  { id: 'reports', label: 'Environmental reports', group: 'Analysis' },
+  { id: 'overview', label: 'Overview' },
+  { id: 'analysis-report', label: 'Analysis report' },
+  { id: 'new-analysis', label: 'New analysis' },
+  { id: 'monitoring-map', label: 'Monitoring map' },
+  { id: 'history', label: 'Analysis history' },
+  { id: 'reports', label: 'Reports' },
+  { id: 'methodology', label: 'Methodology' },
 ]
 
 const glyphs: Record<WorkspaceSection, ReactNode> = {
@@ -37,10 +40,34 @@ const glyphs: Record<WorkspaceSection, ReactNode> = {
       <rect x="14" y="14" width="7" height="7" rx="1" />
     </>
   ),
-  explorer: (
+  'analysis-report': (
+    <>
+      <path d="M5 3h14v18H5z" />
+      <path d="M8 7h8M8 11h8M8 15h5" />
+    </>
+  ),
+  'new-analysis': (
     <>
       <path d="M3 6.5 9 3l6 3.5L21 3v14.5L15 21l-6-3.5L3 21V6.5Z" />
       <path d="M9 3v14.5M15 6.5V21" />
+    </>
+  ),
+  'monitoring-map': (
+    <>
+      <path d="M3 6.5 9 3l6 3.5L21 3v14.5L15 21l-6-3.5L3 21V6.5Z" />
+      <path d="M9 3v14.5M15 6.5V21" />
+    </>
+  ),
+  history: (
+    <>
+      <path d="M3 12a9 9 0 1 0 2.64-6.36L3 8" />
+      <path d="M3 3v5h5M12 7v5l3 2" />
+    </>
+  ),
+  methodology: (
+    <>
+      <path d="M5 3h10l4 4v14H5V3Z" />
+      <path d="M14 3v5h5M8 12h8M8 16h6" />
     </>
   ),
   change: (
@@ -79,11 +106,9 @@ export function SidebarNavigation({
   activeSection,
   onNavigate,
 }: SidebarNavigationProps) {
-  const groups = ['Workspace', 'Analysis'] as const
-
   return (
     <aside className="sidebar">
-      <a className="brand" href="/" aria-label="TerraWatch AI home">
+      <a className="brand" href="/" aria-label="TerraScope AI home">
         <span className="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 32 32" fill="none">
             <path
@@ -98,8 +123,9 @@ export function SidebarNavigation({
             />
           </svg>
         </span>
-        <span>
-          TerraWatch <strong>AI</strong>
+        <span className="brand-copy">
+          TERRASCOPE <strong>AI</strong>
+          <small>Environmental intelligence</small>
         </span>
       </a>
 
@@ -107,47 +133,41 @@ export function SidebarNavigation({
         <span className="workspace-avatar" aria-hidden="true">T</span>
         <span>
           <strong>Monitoring workspace</strong>
-          <small>Satellite intelligence</small>
+          <small>Satellite-powered intelligence</small>
         </span>
         <span className="workspace-chevron" aria-hidden="true">⌄</span>
       </div>
 
       <nav className="sidebar-nav" aria-label="Main navigation">
-        {groups.map((group) => (
-          <div className="nav-group" key={group}>
-            <p className="nav-group-label">{group}</p>
-            {navigation
-              .filter((item) => item.group === group)
-              .map((item) => (
-                <button
-                  aria-current={activeSection === item.id ? 'page' : undefined}
-                  className={`nav-item${activeSection === item.id ? ' nav-item--active' : ''}`}
-                  key={item.id}
-                  onClick={() => onNavigate(item.id)}
-                  type="button"
-                >
-                  <svg
-                    aria-hidden="true"
-                    className="nav-icon"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.6"
-                    viewBox="0 0 24 24"
-                  >
-                    {glyphs[item.id]}
-                  </svg>
-                  <span>{item.label}</span>
-                </button>
-              ))}
-          </div>
+        <p className="nav-group-label">Workspace</p>
+        {navigation.map((item) => (
+          <button
+            aria-current={activeSection === item.id ? 'page' : undefined}
+            className={`nav-item${activeSection === item.id ? ' nav-item--active' : ''}`}
+            key={item.id}
+            onClick={() => onNavigate(item.id)}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              className="nav-icon"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.6"
+              viewBox="0 0 24 24"
+            >
+              {glyphs[item.id]}
+            </svg>
+            <span>{item.label}</span>
+          </button>
         ))}
       </nav>
 
       <div className="sidebar-note">
         <span className="note-mark" aria-hidden="true">i</span>
-        <p>Observations indicate change. They do not prove its cause.</p>
+        <p>Satellite observations reveal change. They do not establish its cause.</p>
       </div>
 
       <div className="sidebar-footer">
@@ -155,8 +175,8 @@ export function SidebarNavigation({
           <span />
         </span>
         <span>
-          <strong>TerraWatch AI</strong>
-          <small>Evidence-led monitoring</small>
+          <strong>Satellite-powered</strong>
+          <small>Environmental intelligence</small>
         </span>
       </div>
     </aside>

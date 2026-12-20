@@ -6,7 +6,11 @@ import type {
   EarthEngineStatus,
   GeoJSONPolygon,
 } from '../types/analysis'
-import { parseAreaOfInterestInput } from '../services/geo'
+import {
+  estimatePolygonAreaSquareKilometres,
+  parseAreaOfInterestInput,
+} from '../services/geo'
+import { getAnalysisFormError } from '../services/analysis-validation'
 
 interface AnalysisRequestFormProps {
   areaOfInterest: GeoJSONPolygon | null
@@ -16,6 +20,8 @@ interface AnalysisRequestFormProps {
   isRunning: boolean
   error: string | null
   earthEngineStatus: EarthEngineStatus | null
+  maxAoiAreaSquareKm: number | null
+  configError: string | null
 }
 
 const moduleOptions: Array<{ value: AnalysisModule; label: string; detail: string }> = [
@@ -41,6 +47,8 @@ export function AnalysisRequestForm({
   isRunning,
   error,
   earthEngineStatus,
+  maxAoiAreaSquareKm,
+  configError,
 }: AnalysisRequestFormProps) {
   const [baselineStart, setBaselineStart] = useState('')
   const [baselineEnd, setBaselineEnd] = useState('')
@@ -61,6 +69,11 @@ export function AnalysisRequestForm({
     areaInput?.selectedArea === areaOfInterest
       ? areaInput.value
       : formatAreaInput(areaOfInterest)
+  const estimatedArea = estimatePolygonAreaSquareKilometres(areaOfInterest)
+  const [todayLocal] = useState(() => {
+    const today = new Date()
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  })
 
   function applyAreaInput() {
     setAreaInputError(null)
@@ -84,36 +97,22 @@ export function AnalysisRequestForm({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError(null)
-    if (!areaOfInterest) {
-      setFormError('Select an area on the map before running an analysis.')
-      return
-    }
-    if (modules.length === 0) {
-      setFormError('Select at least one analysis module.')
-      return
-    }
-    if (
-      !baselineStart ||
-      !baselineEnd ||
-      !comparisonStart ||
-      !comparisonEnd
-    ) {
-      setFormError('Choose both observation periods.')
-      return
-    }
-    if (baselineStart > baselineEnd) {
-      setFormError('The baseline start date must be on or before its end date.')
-      return
-    }
-    if (comparisonStart > comparisonEnd) {
-      setFormError('The comparison start date must be on or before its end date.')
-      return
-    }
-    if (baselineEnd >= comparisonStart) {
-      setFormError('The comparison period must start after the baseline period ends.')
+    const validationError = getAnalysisFormError({
+      areaOfInterest,
+      modules,
+      baselineStart,
+      baselineEnd,
+      comparisonStart,
+      comparisonEnd,
+      maxAoiAreaSquareKm,
+      today: todayLocal,
+    })
+    if (validationError) {
+      setFormError(validationError)
       return
     }
 
+    if (!areaOfInterest) return
     onSubmit({
       area_of_interest: areaOfInterest,
       baseline_start_date: baselineStart,
@@ -125,7 +124,11 @@ export function AnalysisRequestForm({
   }
 
   return (
-    <form className="request-form" onSubmit={submit}>
+    <form
+      aria-busy={isRunning}
+      className="request-form"
+      onSubmit={submit}
+    >
       <div className="section-heading section-heading--compact">
         <div>
           <p className="eyebrow">NEW ANALYSIS</p>
@@ -163,6 +166,21 @@ export function AnalysisRequestForm({
             </button>
           )}
         </div>
+        {estimatedArea !== null && (
+          <p className="area-estimate" role="status">
+            Estimated AOI area <strong>{estimatedArea.toLocaleString(undefined, { maximumFractionDigits: 2 })} km²</strong>
+            <span>
+              {maxAoiAreaSquareKm === null
+                ? 'The API validates its configured maximum before processing.'
+                : `API maximum: ${maxAoiAreaSquareKm.toLocaleString()} km².`}
+            </span>
+          </p>
+        )}
+        {configError && (
+          <p className="field-hint" role="status">
+            {configError} The backend will still enforce its configured limit.
+          </p>
+        )}
         <details className="coordinate-input">
           <summary>Enter coordinates or paste GeoJSON</summary>
           <label htmlFor="area-of-interest-input">
@@ -189,7 +207,7 @@ export function AnalysisRequestForm({
           </button>
           {areaInputError && <p className="form-error" role="alert">{areaInputError}</p>}
         </details>
-        <p className="field-hint">Maximum area: 10,000 km². Geometry is validated before analysis.</p>
+        <p className="field-hint">Polygon geometry and the configured maximum area are validated before satellite processing.</p>
       </section>
 
       <section className="form-block">
@@ -207,6 +225,7 @@ export function AnalysisRequestForm({
               Start date
               <input
                 onChange={(event) => setBaselineStart(event.target.value)}
+                max={todayLocal}
                 required
                 type="date"
                 value={baselineStart}
@@ -216,6 +235,7 @@ export function AnalysisRequestForm({
               End date
               <input
                 onChange={(event) => setBaselineEnd(event.target.value)}
+                max={todayLocal}
                 required
                 type="date"
                 value={baselineEnd}
@@ -228,6 +248,7 @@ export function AnalysisRequestForm({
               Start date
               <input
                 onChange={(event) => setComparisonStart(event.target.value)}
+                max={todayLocal}
                 required
                 type="date"
                 value={comparisonStart}
@@ -237,6 +258,7 @@ export function AnalysisRequestForm({
               End date
               <input
                 onChange={(event) => setComparisonEnd(event.target.value)}
+                max={todayLocal}
                 required
                 type="date"
                 value={comparisonEnd}
@@ -244,6 +266,13 @@ export function AnalysisRequestForm({
             </label>
           </fieldset>
         </div>
+        {baselineStart && baselineEnd && comparisonStart && comparisonEnd && (
+          <p className="period-selection-summary" aria-live="polite">
+            Baseline: <strong>{baselineStart} — {baselineEnd}</strong>
+            <span aria-hidden="true"> · </span>
+            Comparison: <strong>{comparisonStart} — {comparisonEnd}</strong>
+          </p>
+        )}
       </section>
 
       <section className="form-block form-block--last">
@@ -303,6 +332,15 @@ export function AnalysisRequestForm({
           </>
         )}
       </button>
+      {isRunning && (
+        <div className="analysis-progress" aria-live="polite" role="status">
+          <span className="progress-indicator" aria-hidden="true" />
+          <span>
+            Submitting to Earth Engine. Larger areas and date windows may take
+            longer to process.
+          </span>
+        </div>
+      )}
       <p className="form-footnote">Enter your own region and dates. Analysis uses real Earth Engine observations; processing requires a running backend and configured Earth Engine access.</p>
     </form>
   )

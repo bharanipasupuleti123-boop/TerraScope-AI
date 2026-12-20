@@ -10,12 +10,15 @@ import {
 import type { LatLngTuple } from 'leaflet'
 
 import type { AnalysisResponse, GeoJSONPolygon, MapLayer } from '../types/analysis'
+import { parseAreaOfInterestInput } from '../services/geo'
 
 interface MapExplorerProps {
   areaOfInterest: GeoJSONPolygon | null
   onAreaSelected: (area: GeoJSONPolygon | null) => void
   analysis: AnalysisResponse | null
   isSample?: boolean
+  heading?: string
+  allowSelection?: boolean
 }
 
 type Position = [latitude: number, longitude: number]
@@ -95,9 +98,13 @@ function MapPanel({
           area.coordinates[0].length,
       ]
     : [18, 0]
-  const polygonPoints: LatLngTuple[] = area
-    ? area.coordinates[0].map(([longitude, latitude]) => [latitude, longitude])
-    : points
+  const polygonRings: LatLngTuple[][] = area
+    ? area.coordinates.map((ring) =>
+        ring.map(
+          ([longitude, latitude]) => [latitude, longitude] as LatLngTuple,
+        ),
+      )
+    : [points]
 
   return (
     <div className="map-panel">
@@ -121,12 +128,12 @@ function MapPanel({
             url={layer.tile_url_template}
           />
         )}
-        {polygonPoints.length >= 2 && (
+        {polygonRings[0]?.length >= 2 && (
           <Polygon
             positions={
-              polygonPoints.length >= 3
-                ? (polygonPoints as LatLngTuple[])
-                : [...polygonPoints, polygonPoints[0]]
+              polygonRings[0].length >= 3
+                ? polygonRings
+                : [[...polygonRings[0], polygonRings[0][0]]]
             }
             pathOptions={{
               color: '#174B35',
@@ -173,15 +180,19 @@ export function MapExplorer({
   onAreaSelected,
   analysis,
   isSample = false,
+  heading,
+  allowSelection = true,
 }: MapExplorerProps) {
   const [points, setPoints] = useState<Position[]>([])
   const [isDrawingArea, setIsDrawingArea] = useState(false)
   const [selectedLayerName, setSelectedLayerName] = useState('Sentinel-2 true color')
   const [viewMode, setViewMode] = useState<'single' | 'compare'>('single')
   const [period, setPeriod] = useState<'baseline' | 'comparison' | 'change'>('baseline')
+  const [areaError, setAreaError] = useState<string | null>(null)
 
   const layers = analysis?.map_layers ?? EMPTY_LAYERS
-  const selectionEnabled = isDrawingArea || areaOfInterest === null
+  const selectionEnabled =
+    allowSelection && (isDrawingArea || areaOfInterest === null)
   const analysisAreaMatchesSelection =
     areaOfInterest !== null &&
     JSON.stringify(areaOfInterest) === JSON.stringify(analysis?.selected_region)
@@ -189,14 +200,33 @@ export function MapExplorer({
     () => [...new Set(layers.map((layer) => layer.name))],
     [layers],
   )
+  const activeLayerName = layerNames.includes(selectedLayerName)
+    ? selectedLayerName
+    : layerNames[0] ?? selectedLayerName
+  const layerPeriods = useMemo(
+    () => [
+      ...new Set(
+        layers
+          .filter(
+            (layer): layer is MapLayer & { period: NonNullable<MapLayer['period']> } =>
+              layer.name === activeLayerName && layer.period !== null,
+          )
+          .map((layer) => layer.period),
+      ),
+    ],
+    [layers, activeLayerName],
+  )
+  const activePeriod = layerPeriods.includes(period)
+    ? period
+    : layerPeriods[0] ?? period
   const selectedLayer = layers.find(
-    (layer) => layer.name === selectedLayerName && layer.period === period,
+    (layer) => layer.name === activeLayerName && layer.period === activePeriod,
   )
   const baselineLayer = layers.find(
-    (layer) => layer.name === selectedLayerName && layer.period === 'baseline',
+    (layer) => layer.name === activeLayerName && layer.period === 'baseline',
   )
   const comparisonLayer = layers.find(
-    (layer) => layer.name === selectedLayerName && layer.period === 'comparison',
+    (layer) => layer.name === activeLayerName && layer.period === 'comparison',
   )
   const selectedLegend = selectedLayer ?? baselineLayer ?? comparisonLayer
   const areaPoints = areaOfInterest
@@ -213,42 +243,58 @@ export function MapExplorer({
     if (points.length < 3) return
     const ring = points.map(([latitude, longitude]) => [longitude, latitude])
     ring.push(ring[0])
-    onAreaSelected({
-      type: 'Polygon',
-      coordinates: [ring],
-    })
-    setPoints([])
-    setIsDrawingArea(false)
+    try {
+      const polygon = parseAreaOfInterestInput(
+        JSON.stringify({ type: 'Polygon', coordinates: [ring] }),
+      )
+      onAreaSelected(polygon)
+      setPoints([])
+      setIsDrawingArea(false)
+      setAreaError(null)
+    } catch (error: unknown) {
+      setAreaError(
+        error instanceof Error ? error.message : 'The drawn boundary is invalid.',
+      )
+    }
   }
 
   function drawAnotherArea() {
     setPoints([])
     setIsDrawingArea(true)
+    setAreaError(null)
     onAreaSelected(null)
   }
 
   function chooseLayer(name: string) {
     setSelectedLayerName(name)
-    const hasBaseline = layers.some(
-      (layer) => layer.name === name && layer.period === 'baseline',
-    )
-    const hasComparison = layers.some(
-      (layer) => layer.name === name && layer.period === 'comparison',
-    )
-    if (!hasBaseline && !hasComparison) {
-      setPeriod('change')
+    const periods = layers
+      .filter(
+        (layer): layer is MapLayer & { period: NonNullable<MapLayer['period']> } =>
+          layer.name === name && layer.period !== null,
+      )
+      .map((layer) => layer.period)
+    if (periods.length > 0 && !periods.includes(period)) {
+      setPeriod(periods[0])
+    }
+    if (!periods.includes('baseline') || !periods.includes('comparison')) {
       setViewMode('single')
-    } else if (period === 'change') {
-      setPeriod('baseline')
+    }
+  }
+
+  function choosePeriod(value: string) {
+    if (value === 'baseline' || value === 'comparison' || value === 'change') {
+      setPeriod(value)
     }
   }
 
   return (
-    <section className="map-card" aria-label="Satellite map explorer">
+    <section className="map-card" aria-label={heading ?? 'Satellite monitoring map'}>
       <div className="map-toolbar">
         <div>
-          <p className="eyebrow">{isSample ? 'SYNTHETIC SAMPLE' : 'GEOSPATIAL VIEWER'}</p>
-          <h2>{isSample ? 'Sample area of interest' : 'Satellite explorer'}</h2>
+          <p className="eyebrow">
+            {isSample ? 'SYNTHETIC SAMPLE' : layers.length ? 'ANALYSIS LAYERS' : 'GEOSPATIAL VIEWER'}
+          </p>
+          <h2>{isSample ? 'Sample area of interest' : heading ?? 'Monitoring map'}</h2>
         </div>
         <div className="map-toolbar-controls">
           {layers.length > 0 && (
@@ -257,7 +303,7 @@ export function MapExplorer({
                 <span>Layer</span>
                 <select
                   onChange={(event) => chooseLayer(event.target.value)}
-                  value={selectedLayerName}
+                  value={activeLayerName}
                 >
                   {layerNames.map((name) => (
                     <option key={name} value={name}>{name}</option>
@@ -267,12 +313,18 @@ export function MapExplorer({
               <label className="map-control">
                 <span>Period</span>
                 <select
-                  onChange={(event) => setPeriod(event.target.value as typeof period)}
-                  value={period}
+                  onChange={(event) => choosePeriod(event.target.value)}
+                  value={activePeriod}
                 >
-                  <option value="baseline">Baseline</option>
-                  <option value="comparison">Comparison</option>
-                  <option value="change">Change</option>
+                  {layerPeriods.map((layerPeriod) => (
+                    <option key={layerPeriod} value={layerPeriod}>
+                      {layerPeriod === 'baseline'
+                        ? 'Baseline'
+                        : layerPeriod === 'comparison'
+                          ? 'Comparison'
+                          : 'Change'}
+                    </option>
+                  ))}
                 </select>
               </label>
             </>
@@ -322,7 +374,11 @@ export function MapExplorer({
             onPoint={addPoint}
             points={areaOfInterest ? areaPoints : points}
             selectionEnabled={selectionEnabled}
-            title={isSample ? 'Sample AOI only' : selectedLayerName}
+            title={
+              isSample
+                ? 'Sample AOI only'
+                : selectedLegend?.name ?? (selectionEnabled ? 'Area selection' : 'Basemap')
+            }
           />
         )}
         {selectionEnabled && (
@@ -335,7 +391,8 @@ export function MapExplorer({
             </span>
           </div>
         )}
-        {(selectionEnabled || areaOfInterest) && (
+        {areaError && <p className="map-data-notice" role="alert">{areaError}</p>}
+        {allowSelection && (selectionEnabled || areaOfInterest) && (
           <div className="map-draw-actions">
             {selectionEnabled ? (
               <>

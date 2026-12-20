@@ -77,6 +77,8 @@ class ObservationPeriod(BaseModel):
     def validate_date_order(self) -> "ObservationPeriod":
         if self.start_date > self.end_date:
             raise ValueError("start_date must be on or before end_date.")
+        if self.end_date > date.today():
+            raise ValueError("Observation periods cannot end in the future.")
         return self
 
 

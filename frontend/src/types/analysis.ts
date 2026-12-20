@@ -1,9 +1,10 @@
 export type AnalysisModule = 'indices' | 'land_cover' | 'change_detection'
 export type AnalysisPeriod = 'baseline' | 'comparison' | 'change'
+export type Position = [longitude: number, latitude: number]
 
 export interface GeoJSONPolygon {
   type: 'Polygon'
-  coordinates: number[][][]
+  coordinates: Position[][]
 }
 
 export interface AnalysisRequest {
@@ -13,6 +14,16 @@ export interface AnalysisRequest {
   comparison_start_date: string
   comparison_end_date: string
   requested_analysis_modules: AnalysisModule[]
+  thresholds?: {
+    ndvi?: number | null
+    ndbi?: number | null
+    ndmi?: number | null
+  }
+  dynamic_world_quality?: {
+    max_scene_cloud_cover_percent?: number
+    minimum_top1_probability?: number
+  }
+  change_detection?: ChangeDetectionParameters
 }
 
 export interface AreaMeasurement {
@@ -32,6 +43,23 @@ export interface MapLayer {
   palette: string[] | null
 }
 
+export interface VisualizationMapLayer {
+  tile_url_template: string
+  min_zoom: number
+  max_zoom: number
+  visualization_min: number
+  visualization_max: number
+  palette: string[]
+  attribution: string
+}
+
+export interface SatelliteMapLayer {
+  tile_url_template: string
+  min_zoom: number
+  max_zoom: number
+  attribution: string
+}
+
 export interface ObservationMetadata {
   start_date: string
   end_date: string
@@ -41,12 +69,7 @@ export interface ObservationMetadata {
   mean_scene_cloud_cover_percent: number | null
   valid_coverage_percent: number
   mean_valid_observations_per_pixel: number
-  map_layer: {
-    tile_url_template: string
-    min_zoom: number
-    max_zoom: number
-    attribution: string
-  }
+  map_layer: SatelliteMapLayer
   warnings: string[]
 }
 
@@ -74,7 +97,7 @@ export interface IndexPeriodResult {
   end_date: string
   window_midpoint_date: string
   statistics: IndexStatistics
-  map_layer: MapLayer
+  map_layer: VisualizationMapLayer
   threshold_measurement: {
     threshold: number
     share_above_threshold_percent: number | null
@@ -124,8 +147,8 @@ export interface DynamicWorldPeriod {
   mean_top_class_probability: number
   valid_area_hectares: number
   classes: DynamicWorldClass[]
-  label_map_layer: MapLayer
-  probability_map_layer: MapLayer
+  label_map_layer: VisualizationMapLayer
+  probability_map_layer: VisualizationMapLayer
   warnings: string[]
 }
 
@@ -137,6 +160,8 @@ export interface DynamicWorldDistribution {
   probability_bands: string[]
   max_scene_cloud_cover_percent: number
   minimum_top1_probability: number
+  minimum_image_count_warning_threshold: number
+  low_coverage_warning_threshold_percent: number
   probability_interpretation_note: string
   transition_interpretation_note: string
   baseline: DynamicWorldPeriod | null
@@ -145,7 +170,12 @@ export interface DynamicWorldDistribution {
 }
 
 export interface EvidenceFactor {
-  criterion: string
+  criterion:
+    | 'data_availability'
+    | 'observation_quality'
+    | 'temporal_persistence'
+    | 'indicator_agreement'
+    | 'seasonal_comparability'
   met: boolean
   explanation: string
 }
@@ -156,14 +186,53 @@ export interface EvidenceAssessment {
   interpretation: string
 }
 
+export interface ChangeDetectionParameters {
+  ndvi_decline_threshold: number
+  vegetation_probability_decline_threshold: number
+  ndbi_increase_threshold: number
+  built_probability_increase_threshold: number
+  minimum_persistent_observations: number
+  minimum_persistence_fraction: number
+  minimum_valid_coverage_percent: number
+}
+
+export interface ChangeMapLayer {
+  tile_url_template: string
+  min_zoom: number
+  max_zoom: number
+  visualization_min: number
+  visualization_max: number
+  palette: string[]
+  attribution: string
+}
+
+export interface ChangePeriodQuality {
+  period: 'baseline' | 'comparison'
+  start_date: string
+  end_date: string
+  sentinel2_observation_count: number
+  sentinel2_first_observation_date: string | null
+  sentinel2_last_observation_date: string | null
+  sentinel2_mean_scene_cloud_cover_percent: number | null
+  sentinel2_valid_coverage_percent: number
+  sentinel2_mean_valid_observations_per_pixel: number
+  dynamic_world_observation_count: number | null
+  dynamic_world_first_observation_date: string | null
+  dynamic_world_last_observation_date: string | null
+  dynamic_world_mean_scene_cloud_cover_percent: number | null
+  dynamic_world_valid_coverage_percent: number | null
+  dynamic_world_mean_contributing_observations_per_valid_pixel: number | null
+}
+
 export interface ChangeDetectionResults {
   status: 'available' | 'insufficient evidence'
   data_sources: string[]
   output_crs: string
   output_resolution_m: number
   seasonal_windows_match: boolean
-  baseline_quality: Record<string, unknown>
-  comparison_quality: Record<string, unknown>
+  parameters: ChangeDetectionParameters
+  baseline_quality: ChangePeriodQuality
+  comparison_quality: ChangePeriodQuality
   vegetation: {
     interpretation: string
     mean_ndvi_change: number | null
@@ -171,6 +240,10 @@ export interface ChangeDetectionResults {
     mean_vegetation_probability_change: number | null
     possible_decline_area: AreaMeasurement | null
     persistent_loss_area: AreaMeasurement | null
+    persistent_share_of_decline_area_percent: number | null
+    ndvi_change_map: ChangeMapLayer | null
+    possible_decline_map: ChangeMapLayer | null
+    persistent_loss_map: ChangeMapLayer | null
     evidence: EvidenceAssessment
     warnings: string[]
   }
@@ -180,17 +253,34 @@ export interface ChangeDetectionResults {
     mean_built_probability_change: number | null
     potential_expansion_area: AreaMeasurement | null
     persistent_expansion_area: AreaMeasurement | null
+    persistent_share_of_expansion_area_percent: number | null
+    ndbi_change_map: ChangeMapLayer | null
+    built_probability_change_map: ChangeMapLayer | null
+    expansion_map: ChangeMapLayer | null
     evidence: EvidenceAssessment
     warnings: string[]
   }
   transition_matrix: {
+    source_dataset: 'GOOGLE/DYNAMICWORLD/V1'
+    area_basis: string
     paired_valid_area: AreaMeasurement
+    rows: Array<{
+      source_class_id: number
+      source_class_name: string
+      transitions: Array<{
+        target_class_id: number
+        target_class_name: string
+        area: AreaMeasurement
+      }>
+    }>
   } | null
   land_cover_conversion_interpretation: string
   land_cover_conversion_area: AreaMeasurement | null
   possible_vegetation_or_bare_to_built_area: AreaMeasurement | null
   important_transitions: Array<{
+    source_class_id: number
     source_class_name: string
+    target_class_id: number
     target_class_name: string
     area: AreaMeasurement
   }>
@@ -248,10 +338,15 @@ export interface EarthEngineStatus {
   reason:
     | 'authentication_required'
     | 'project_or_access_error'
+    | 'earth_engine_api_error'
     | 'service_unavailable'
     | 'timeout'
     | 'initialization_failed'
     | 'not_configured'
     | null
   message: string
+}
+
+export interface PublicConfig {
+  max_aoi_area_square_km: number
 }

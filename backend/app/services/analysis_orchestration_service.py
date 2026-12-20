@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel
 
@@ -169,7 +169,11 @@ def _quality_warnings(satellite: SatelliteComparisonResponse) -> list[str]:
     return list(dict.fromkeys(warnings))
 
 
-def create_analysis(request: AnalysisRequest) -> AnalysisResponse:
+def create_analysis(
+    request: AnalysisRequest,
+    *,
+    analysis_id: UUID | None = None,
+) -> AnalysisResponse:
     requested_modules = set(request.requested_analysis_modules)
     satellite = retrieve_sentinel2_comparison(
         _satellite_request(request),
@@ -180,7 +184,7 @@ def create_analysis(request: AnalysisRequest) -> AnalysisResponse:
         sources.append(DYNAMIC_WORLD_DATASET)
     change = satellite.change_detection
     response = AnalysisResponse(
-        analysis_id=uuid4(),
+        analysis_id=analysis_id or uuid4(),
         created_at=datetime.now(timezone.utc),
         selected_region=request.area_of_interest,
         baseline_period=request.baseline_period(),

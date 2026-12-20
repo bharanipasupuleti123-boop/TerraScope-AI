@@ -1,1 +1,1 @@
-"""TerraWatch AI backend application."""
+"""TerraScope AI backend application."""

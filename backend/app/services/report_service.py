@@ -87,6 +87,12 @@ def _format_percent(value: float | None) -> str:
     return "Not reported" if value is None else f"{value:.1f}%"
 
 
+def _format_datetime(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def _index_unavailable_text(analysis: AnalysisResponse) -> str:
     if "indices" in analysis.requested_analysis_modules:
         return "Requested; no result returned"
@@ -174,7 +180,7 @@ def _map_tile_coordinates(analysis: AnalysisResponse, layer: AnalysisMapLayer):
 
 
 def _download_map_tile(url: str) -> bytes:
-    request = Request(url, headers={"User-Agent": "TerraWatch-AI-report/1.0"})
+    request = Request(url, headers={"User-Agent": "TerraScope-AI-report/1.0"})
     with _TILE_OPENER.open(request, timeout=TILE_TIMEOUT_SECONDS) as response:
         final_url = urlsplit(response.geturl())
         if final_url.scheme != "https" or final_url.hostname != TILE_HOST:
@@ -586,6 +592,7 @@ def _index_rows(analysis: AnalysisResponse, styles):
         _paragraph("Period", styles["TableHeader"]),
         _paragraph("Mean", styles["TableHeader"]),
         _paragraph("Median", styles["TableHeader"]),
+        _paragraph("Range (min–max)", styles["TableHeader"]),
         _paragraph("Valid pixels", styles["TableHeader"]),
     ]]
     for name, result in (
@@ -597,6 +604,7 @@ def _index_rows(analysis: AnalysisResponse, styles):
             rows.append([
                 _paragraph(name, styles["TableCell"]),
                 _paragraph(_index_unavailable_text(analysis), styles["TableCell"]),
+                _paragraph("Not reported", styles["TableCell"]),
                 _paragraph("Not reported", styles["TableCell"]),
                 _paragraph("Not reported", styles["TableCell"]),
                 _paragraph("Not reported", styles["TableCell"]),
@@ -612,8 +620,31 @@ def _index_rows(analysis: AnalysisResponse, styles):
                 _paragraph(period_name, styles["TableCell"]),
                 _paragraph(_format_number(stats.mean), styles["TableCell"]),
                 _paragraph(_format_number(stats.median), styles["TableCell"]),
+                _paragraph(
+                    (
+                        f"{_format_number(stats.minimum)} to {_format_number(stats.maximum)}"
+                        if stats.minimum is not None and stats.maximum is not None
+                        else "Not reported"
+                    ),
+                    styles["SmallCell"],
+                ),
                 _paragraph(f"{stats.valid_pixel_count:,}", styles["TableCell"]),
             ])
+        baseline_mean = result.baseline.statistics.mean
+        comparison_mean = result.comparison.statistics.mean
+        difference = (
+            comparison_mean - baseline_mean
+            if baseline_mean is not None and comparison_mean is not None
+            else None
+        )
+        rows.append([
+            _paragraph(name, styles["TableCell"]),
+            _paragraph("Comparison − baseline mean", styles["SmallCell"]),
+            _paragraph(_format_number(difference), styles["TableCell"]),
+            _paragraph("—", styles["TableCell"]),
+            _paragraph("—", styles["TableCell"]),
+            _paragraph("—", styles["TableCell"]),
+        ])
     return rows
 
 
@@ -624,6 +655,8 @@ def _land_cover_rows(analysis: AnalysisResponse, styles):
         _paragraph("Comparison probability", styles["TableHeader"]),
         _paragraph("Baseline expected area (ha)", styles["TableHeader"]),
         _paragraph("Comparison expected area (ha)", styles["TableHeader"]),
+        _paragraph("Difference (km²)", styles["TableHeader"]),
+        _paragraph("Change vs. baseline (%)", styles["TableHeader"]),
     ]]
     distribution = analysis.land_cover_distribution
     if distribution is None or distribution.baseline is None:
@@ -634,7 +667,7 @@ def _land_cover_rows(analysis: AnalysisResponse, styles):
         )
         rows.append([
             _paragraph(explanation, styles["TableCell"]),
-            "", "", "", "",
+            "", "", "", "", "", "",
         ])
         return rows
 
@@ -646,6 +679,24 @@ def _land_cover_rows(analysis: AnalysisResponse, styles):
     )
     for class_id, baseline_item in baseline.items():
         comparison_item = comparison.get(class_id)
+        area_difference_hectares = (
+            comparison_item.probability_weighted_area_hectares
+            - baseline_item.probability_weighted_area_hectares
+            if comparison_item is not None
+            else None
+        )
+        baseline_area = baseline_item.probability_weighted_area_hectares
+        relative_change = (
+            area_difference_hectares / baseline_area * 100
+            if (
+                area_difference_hectares is not None
+                and baseline_area > 0
+                and distribution.baseline.valid_area_hectares > 0
+                and distribution.comparison is not None
+                and distribution.comparison.valid_area_hectares > 0
+            )
+            else None
+        )
         rows.append([
             _paragraph(baseline_item.class_name, styles["TableCell"]),
             _paragraph(_format_percent(baseline_item.mean_probability * 100), styles["TableCell"]),
@@ -667,8 +718,110 @@ def _land_cover_rows(analysis: AnalysisResponse, styles):
                 ),
                 styles["TableCell"],
             ),
+            _paragraph(
+                _format_number(area_difference_hectares / 100, 3)
+                if area_difference_hectares is not None
+                else "Not reported",
+                styles["TableCell"],
+            ),
+            _paragraph(
+                _format_percent(relative_change)
+                if relative_change is not None
+                else "Not reported",
+                styles["TableCell"],
+            ),
         ])
     return rows
+
+
+def _availability_summary(analysis: AnalysisResponse) -> str:
+    sentinel2_available = (
+        analysis.data_quality.sentinel2_baseline.available_image_count > 0
+        and analysis.data_quality.sentinel2_comparison.available_image_count > 0
+    )
+    land_cover = analysis.land_cover_distribution
+    if "land_cover" not in analysis.requested_analysis_modules:
+        land_cover_status = "not requested"
+    elif (
+        land_cover is not None
+        and land_cover.available
+        and land_cover.baseline is not None
+        and land_cover.comparison is not None
+    ):
+        land_cover_status = "available for both periods"
+    else:
+        land_cover_status = "requested; complete period summaries unavailable"
+
+    change = analysis.change_detection_results
+    if "change_detection" not in analysis.requested_analysis_modules:
+        change_status = "not requested"
+    elif change is None:
+        change_status = "requested; no result returned"
+    else:
+        change_status = change.status
+
+    return (
+        f"Sentinel-2: {'available for both periods' if sentinel2_available else 'incomplete'}; "
+        f"Dynamic World: {land_cover_status}; change detection: {change_status}."
+    )
+
+
+def _ndvi_summary_text(analysis: AnalysisResponse) -> str:
+    index = analysis.ndvi_results
+    if index is None:
+        return f"NDVI: {_index_unavailable_text(analysis)}."
+    baseline = index.baseline.statistics.mean
+    comparison = index.comparison.statistics.mean
+    if baseline is None or comparison is None:
+        return "NDVI was returned, but a mean comparison was unavailable for one or both periods."
+    difference = comparison - baseline
+    if difference > 0:
+        direction = "higher"
+    elif difference < 0:
+        direction = "lower"
+    else:
+        direction = "unchanged at the reported precision"
+    return (
+        f"Mean NDVI was {direction} by {_format_number(abs(difference), 3)} "
+        "between the comparison and baseline periods."
+    )
+
+
+def _transition_rows(analysis: AnalysisResponse, styles):
+    headers = [
+        _paragraph("Baseline class", styles["TableHeader"]),
+        _paragraph("Comparison class", styles["TableHeader"]),
+        _paragraph("Area (ha)", styles["TableHeader"]),
+        _paragraph("Area (km²)", styles["TableHeader"]),
+    ]
+    change = analysis.change_detection_results
+    if change is None or change.transition_matrix is None:
+        return [headers], None
+
+    matrix = change.transition_matrix
+    transitions = sorted(
+        (
+            (
+                row.source_class_name,
+                transition.target_class_name,
+                transition.area,
+            )
+            for row in matrix.rows
+            for transition in row.transitions
+            if transition.area.hectares > 0
+        ),
+        key=lambda item: item[2].hectares,
+        reverse=True,
+    )[:10]
+    rows = [headers]
+    for source, target, area in transitions:
+        rows.append([
+            _paragraph(source, styles["TableCell"]),
+            _paragraph(target, styles["TableCell"]),
+            _paragraph(_format_number(area.hectares, 1), styles["TableCell"]),
+            _paragraph(_format_number(area.square_kilometres, 3), styles["TableCell"]),
+        ])
+    return rows, matrix.area_basis
 
 
 def _evidence_rows(analysis: AnalysisResponse, styles):
@@ -708,17 +861,20 @@ def _evidence_rows(analysis: AnalysisResponse, styles):
 
 def _build_story(analysis: AnalysisResponse, generated_at: datetime, styles) -> list:
     story = [
-        Paragraph("TerraWatch AI", styles["ReportTitle"]),
-        Paragraph("Environmental monitoring report", styles["Subtitle"]),
+        Paragraph("TerraScope AI", styles["ReportTitle"]),
+        Paragraph("Satellite-powered Environmental Intelligence", styles["Subtitle"]),
         Spacer(1, 2 * mm),
     ]
     metadata_rows = [
         [_paragraph("Analysis ID", styles["TableLabel"]), _paragraph(str(analysis.analysis_id), styles["TableCell"])],
-        [_paragraph("Report generated (UTC)", styles["TableLabel"]), _paragraph(generated_at.strftime("%Y-%m-%d %H:%M UTC"), styles["TableCell"])],
-        [_paragraph("AOI area estimate", styles["TableLabel"]), _paragraph(f"{analysis.selected_region_area_square_kilometres:,.2f} km2 (spherical screening estimate)", styles["TableCell"])],
+        [_paragraph("Analysis completed (UTC)", styles["TableLabel"]), _paragraph(_format_datetime(analysis.created_at), styles["TableCell"])],
+        [_paragraph("Report generated (UTC)", styles["TableLabel"]), _paragraph(_format_datetime(generated_at), styles["TableCell"])],
+        [_paragraph("Study area estimate", styles["TableLabel"]), _paragraph(f"{analysis.selected_region_area_square_kilometres:,.2f} km² (spherical screening estimate)", styles["TableCell"])],
         [_paragraph("Baseline period", styles["TableLabel"]), _paragraph(f"{analysis.baseline_period.start_date} to {analysis.baseline_period.end_date}", styles["TableCell"])],
         [_paragraph("Comparison period", styles["TableLabel"]), _paragraph(f"{analysis.comparison_period.start_date} to {analysis.comparison_period.end_date}", styles["TableCell"])],
         [_paragraph("Satellite data sources", styles["TableLabel"]), _paragraph(", ".join(analysis.satellite_sources), styles["TableCell"])],
+        [_paragraph("Data availability", styles["TableLabel"]), _paragraph(_availability_summary(analysis), styles["TableCell"])],
+        [_paragraph("Requested analyses", styles["TableLabel"]), _paragraph(", ".join(analysis.requested_analysis_modules), styles["TableCell"])],
         [_paragraph("Analysis grid", styles["TableLabel"]), _paragraph(f"{analysis.spatial_resolution.output_crs}; Sentinel-2 {analysis.spatial_resolution.sentinel2_composite_m} m; Dynamic World {analysis.spatial_resolution.dynamic_world_summary_m or 'not requested'} m", styles["TableCell"])],
     ]
     coordinates = [
@@ -739,6 +895,12 @@ def _build_story(analysis: AnalysisResponse, generated_at: datetime, styles) -> 
         ),
     ])
     story.append(_styled_table(metadata_rows, [42 * mm, 130 * mm], header=False))
+    story.extend(_section("Analysis summary", styles))
+    story.append(_paragraph(_ndvi_summary_text(analysis), styles["Body"]))
+    story.append(_paragraph(
+        "NDVI is a spectral vegetation signal derived from red and near-infrared reflectance. A change in NDVI alone cannot establish ecological recovery, deforestation, or the cause of a surface change.",
+        styles["Caution"],
+    ))
     story.extend(_section("1. Area of interest and map evidence", styles))
     story.append(Paragraph(
         "The map shows the selected polygon over a true-color Sentinel-2 tile preview when the saved Earth Engine tile is still available. If that temporary URL has expired, the report shows the polygon outline without a satellite basemap.",
@@ -759,12 +921,13 @@ def _build_story(analysis: AnalysisResponse, generated_at: datetime, styles) -> 
         None,
     )
     story.append(Spacer(1, 2 * mm))
+    attributions = list(dict.fromkeys(layer.attribution for layer in analysis.map_layers))
     story.append(_paragraph(
         f"Available interactive map layers: {', '.join(layer_names) if layer_names else 'None returned'}. "
         "Tile URLs are temporary and are not printed in this report."
         + (
-            f" Satellite map attribution: {satellite_layer.attribution}."
-            if satellite_layer is not None
+            f" Data attribution: {'; '.join(attributions)}."
+            if attributions
             else ""
         ),
         styles["SmallCell"],
@@ -778,6 +941,10 @@ def _build_story(analysis: AnalysisResponse, generated_at: datetime, styles) -> 
     story.append(Spacer(1, 2 * mm))
     for warning in _quality_warnings(analysis, styles):
         story.append(warning)
+    story.append(_paragraph(
+        "Cloud handling details: the saved analysis response reports mean scene cloud cover and valid coverage, but does not include the Sentinel-2 cloud/shadow masking method or excluded SCL class list. Those processing details are not inferred here.",
+        styles["SmallCell"],
+    ))
 
     story.extend(_section("3. Environmental indices", styles))
     story.append(Paragraph(
@@ -786,12 +953,12 @@ def _build_story(analysis: AnalysisResponse, generated_at: datetime, styles) -> 
     ))
     story.append(_styled_table(
         _index_rows(analysis, styles),
-        [22 * mm, 28 * mm, 26 * mm, 27 * mm, 28 * mm],
+        [19 * mm, 35 * mm, 22 * mm, 22 * mm, 45 * mm, 22 * mm],
     ))
     story.append(Spacer(1, 3 * mm))
     story.append(_IndexComparisonChart(analysis))
     story.append(Paragraph(
-        "NDVI = (B8 - B4) / (B8 + B4); NDBI = (B11 - B8) / (B11 + B8); NDMI = (B8 - B11) / (B8 + B11). Index values are unitless; no universal classification threshold is implied.",
+        "Index values are unitless and summarize the selected composites. Period differences may reflect season, surface moisture, soil background, or other observation conditions; they do not prove ecological recovery or a specific cause.",
         styles["SmallCell"],
     ))
 
@@ -802,10 +969,32 @@ def _build_story(analysis: AnalysisResponse, generated_at: datetime, styles) -> 
     ))
     story.append(_styled_table(
         _land_cover_rows(analysis, styles),
-        [35 * mm, 31 * mm, 31 * mm, 38 * mm, 38 * mm],
+        [31 * mm, 21 * mm, 21 * mm, 27 * mm, 27 * mm, 22 * mm, 25 * mm],
     ))
     story.append(Spacer(1, 3 * mm))
     story.append(_LandCoverProbabilityChart(analysis))
+    distribution = analysis.land_cover_distribution
+    if distribution is not None:
+        story.append(_paragraph(
+            f"{distribution.dataset}: {distribution.probability_interpretation_note} "
+            f"Configured scene-cloud limit: {distribution.max_scene_cloud_cover_percent:.1f}%; "
+            f"minimum top-class probability: {distribution.minimum_top1_probability:.2f}.",
+            styles["SmallCell"],
+        ))
+    transition_rows, transition_area_basis = _transition_rows(analysis, styles)
+    story.append(Spacer(1, 2 * mm))
+    story.append(Paragraph("Pixel-to-pixel modal transitions", styles["Heading3"]))
+    if transition_area_basis is None:
+        story.append(_paragraph(
+            "No transition matrix was returned. Probability-weighted class-area differences above are not pixel-to-pixel transitions.",
+            styles["SmallCell"],
+        ))
+    else:
+        story.append(_paragraph(
+            f"{transition_area_basis} Transition areas use paired valid pixels and are distinct from probability-weighted area differences.",
+            styles["SmallCell"],
+        ))
+        story.append(_styled_table(transition_rows, [48 * mm, 48 * mm, 35 * mm, 35 * mm]))
 
     story.extend(_section("5. Detected changes and affected area", styles))
     change = analysis.change_detection_results
@@ -880,7 +1069,7 @@ def _build_story(analysis: AnalysisResponse, generated_at: datetime, styles) -> 
         story.append(_paragraph(f"- {limitation}", styles["Body"]))
     story.append(Spacer(1, 4 * mm))
     story.append(Paragraph(
-        "TerraWatch AI reports satellite-derived observations and model outputs. Satellite evidence alone does not establish why a change occurred or attribute it to climate change.",
+        "TerraScope AI reports satellite-derived observations and model outputs. Satellite evidence alone does not establish why a change occurred or attribute it to climate change.",
         styles["Caution"],
     ))
     return story
@@ -976,8 +1165,8 @@ def generate_environmental_report(analysis: AnalysisResponse) -> bytes:
 
     def draw_page(canvas, document):
         canvas.saveState()
-        canvas.setTitle(f"TerraWatch AI environmental report - {analysis.analysis_id}")
-        canvas.setAuthor("TerraWatch AI")
+        canvas.setTitle(f"TerraScope AI environmental report - {analysis.analysis_id}")
+        canvas.setAuthor("TerraScope AI")
         canvas.setSubject("Evidence-backed satellite environmental monitoring report")
         canvas.setStrokeColor(BORDER)
         canvas.setLineWidth(0.6)
@@ -993,7 +1182,7 @@ def generate_environmental_report(analysis: AnalysisResponse) -> bytes:
         canvas.drawRightString(
             A4[0] - RIGHT_MARGIN,
             8 * mm,
-            f"TerraWatch AI | Page {document.page}",
+            f"TerraScope AI | Page {document.page}",
         )
         canvas.restoreState()
 
@@ -1009,8 +1198,8 @@ def generate_environmental_report(analysis: AnalysisResponse) -> bytes:
             leftMargin=LEFT_MARGIN,
             topMargin=TOP_MARGIN,
             bottomMargin=BOTTOM_MARGIN,
-            title=f"TerraWatch AI environmental report - {analysis.analysis_id}",
-            author="TerraWatch AI",
+            title=f"TerraScope AI environmental report - {analysis.analysis_id}",
+            author="TerraScope AI",
             subject="Evidence-backed satellite environmental monitoring report",
         )
         document.build(
